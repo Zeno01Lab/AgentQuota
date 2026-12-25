@@ -90,7 +90,7 @@ namespace AgentQuota
             var handler=new HttpClientHandler{UseCookies=false,AllowAutoRedirect=false,UseDefaultCredentials=false,
                 AutomaticDecompression=DecompressionMethods.GZip|DecompressionMethods.Deflate};
             var c=new HttpClient(handler){Timeout=TimeSpan.FromSeconds(16)};
-            c.DefaultRequestHeaders.UserAgent.ParseAdd("AgentQuota/7.0.2 (Windows desktop reset notifier)");
+            c.DefaultRequestHeaders.UserAgent.ParseAdd("AgentQuota/7.1.0 (Windows desktop reset notifier)");
             c.DefaultRequestHeaders.Accept.ParseAdd("application/json, application/rss+xml, application/xml, text/xml, text/html");
             return c;
         }

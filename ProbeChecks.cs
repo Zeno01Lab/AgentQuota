@@ -60,7 +60,42 @@ namespace AgentQuota
             root["rate_limits_available"]=false;
             check(TeamProbe.Decode(modern,t).Failed,"unavailable limits cannot display numbers");
             root["rate_limits_available"]=true;root["subscription_type"]="pro";
-            check(TeamProbe.Decode(modern,t).Failed,"non-Team output rejected");
+            var pro=TeamProbe.Decode(modern,t);
+            check(!pro.Failed&&pro.Items[0].Left==78,"Pro background response exposes the real session limit");
+            check(pro.Plan=="Pro" && TeamProbe.DecodeFor(modern,t,"Team").Failed,"response must agree with verified subscription");
+            foreach(var plan in new[]{"Pro","Max","Ultra","Enterprise","Team"})
+            {
+                var reply=Modern(week);
+                Data.Child(Data.Child(reply,"response"),"response")["subscription_type"]=plan.ToLowerInvariant();
+                var only=TeamProbe.DecodeFor(reply,t,plan);
+                check(only.Plan==plan && only.Items.Count==1 && only.Items[0].Label==TeamUsage.Week && only.Items[0].Left==33,
+                    plan+" weekly window is independently usable");
+            }
+            var plain=Frame(new Obj{{"five_hour",new Obj{{"used_percentage",19},{"resets_at",t+5}}}});
+            check(TeamProbe.DecodeFor(plain,t,"Team").Items[0].Left==81,"alternate used_percentage response");
+            var spendOnly=Frame(new Obj{{"spend_limit",new Obj{{"used_usd",21},{"limit_usd",95}}}});
+            Data.Child(Data.Child(spendOnly,"response"),"response")["subscription_type"]="enterprise";
+            check(TeamProbe.DecodeFor(spendOnly,t,"Enterprise").Items.Count==0,"organization spend never becomes a window");
+            check(TeamProbe.DecodeFor(spendOnly,t,"Pro").Plan=="","enterprise spend metadata from another plan is discarded");
+            using(var enterprise=new TeamChannel())
+            {
+                enterprise.Bind(true,"cli/fixture","Enterprise");
+                var op=enterprise.Begin(t,false);
+                var view=TeamProbe.DecodeFor(spendOnly,t,"Enterprise");
+                enterprise.Complete(op,view,t+1);
+                var idle=Snapshot.Info("","",true);
+                var shown=enterprise.Choose(idle,t+1);
+                check(shown.Plan=="Enterprise"&&shown.Items.Count==0&&shown.Source.Contains("支出"),
+                    "verified standalone Enterprise without windows gets a spend hint, not a prompt to turn on sync again");
+                var desktop=new Snapshot{Plan="Enterprise",Seen=t+5,Items={new Limit{Left=69}}};
+                check(enterprise.Choose(desktop,t+6)==desktop,"valid desktop quota wins over empty background data");
+                enterprise.Bind(true,"cli/other","Enterprise");
+                check(enterprise.Choose(idle,t+2)==idle,"organization change clears Enterprise status");
+            }
+            root["subscription_type"]="free";
+            check(TeamProbe.Decode(modern,t).Failed,"Free cannot inherit valid-looking paid limits");
+            root["subscription_type"]="unknown";
+            check(TeamProbe.Decode(modern,t).Failed,"unknown plan is not displayed");
             answer["subtype"]="error";answer["error"]="private diagnostic";
             check(!TeamProbe.Decode(modern,t).Message.Contains("private"),"provider errors are not echoed");
             answer["request_id"]="different";
@@ -95,9 +130,48 @@ namespace AgentQuota
             status["orgId"]=org;status["loggedIn"]=false;
             check(!TeamProbe.AcceptLogin(status,profile),"logged-out CLI rejected");
             status["loggedIn"]=true;status["subscriptionType"]="enterprise";
-            check(!TeamProbe.AcceptLogin(status,profile),"different subscription rejected");
+            check(TeamProbe.AcceptLogin(status,profile),"enterprise login may return actual fixed windows");
+            foreach(var plan in new[]{"pro","max","ultra"})
+            {
+                status["subscriptionType"]=plan;
+                check(TeamProbe.AcceptLogin(status,profile),"verified personal login "+plan);
+            }
+            foreach(var p in new[]{"free","unrecognized",""})
+            {
+                status["subscriptionType"]=p;
+                check(!TeamProbe.AcceptLogin(status,profile),"unmetered or unknown login denied "+p);
+            }
             status["subscriptionType"]="team";status["apiProvider"]="proxy";
             check(!TeamProbe.AcceptLogin(status,profile),"provider mismatch rejected");
+            status["apiProvider"]="firstParty";status["subscriptionType"]="pro";
+            var verified=CliIdentity.Key.Create(user,org);var alien=CliIdentity.Key.Create(other,org);
+            var login=ClaudeLogin.From(status,Data.ClaudeMode(status),verified);
+            string standalone=login.Target(null,true);
+            check(standalone=="cli/"+profile.Scope && login.Target(null,false)==null,"only absent Desktop can route to a standalone CLI");
+            check(TeamProbe.MatchProfile(standalone,null,true,verified)!=null &&
+                TeamProbe.MatchProfile(standalone,null,false,verified)==null &&
+                TeamProbe.MatchProfile(standalone,profile,false,verified)==null &&
+                TeamProbe.MatchProfile(standalone,null,true,alien)==null,"a configured or changed identity blocks the standalone route");
+            check(TeamProbe.MatchProfile(profile.Scope,profile,false,verified)!=null &&
+                TeamProbe.MatchProfile(profile.Scope,profile,false,alien)==null,"same organization and different user cannot share readings");
+            var oldPage=new Snapshot{Plan="Pro",Source="桌面 Pro · 上次读数",Seen=100,Items={new Limit{Left=70,Label=TeamUsage.Week}}};
+            var callback=new Snapshot{Plan="Pro",Source="Claude Code 状态行",Seen=200,Items={new Limit{Left=25,Label=TeamUsage.Week,Reset=600}}};
+            var selected=login.Choose(oldPage,callback,profile.Scope,false,220);
+            check(selected.Plan=="Pro"&&selected.Items[0].Left==25 && selected.Items[0].Group==TeamUsage.Group,"verified newer status line can fill the orb");
+            check(login.Choose(oldPage,callback,alien.Scope,false,220)==oldPage &&
+                login.Choose(oldPage,callback,null,false,220)==oldPage,"no cross-account or uncertain status line fallback");
+            check(login.Choose(oldPage,callback,profile.Scope,false,850)==oldPage,"expired status line is ignored");
+            check(login.Choose(oldPage,callback,profile.Scope,false,620)==oldPage,"elapsed status window will not replace a valid prior reading");
+            check(login.Choose(oldPage,callback,profile.Scope,false,220).Items.Count==1&&callback.Items[0].Group==null,"selection never mutates the independent status snapshot");
+            oldPage.Plan="Team";oldPage.Source="Claude 桌面 · 用量页";
+            check(login.Choose(oldPage,callback,profile.Scope,false,220)==oldPage,"status line cannot displace another plan");
+            var idle=Snapshot.Info("","",true);
+            check(login.Choose(idle,callback,null,true,220).Items[0].Left==25,"personal subscribers can use the optional status line without Desktop");
+            check(login.Choose(idle,null,null,true,220).Plan=="Pro" && login.Choose(idle,null,null,true,220).Items.Count==0,"login is a plan hint, never an invented balance");
+            check(Exchange.ChannelFor(verified.Scope)!=Exchange.ChannelFor(alien.Scope),"separate memory channels per identity");
+            status["authMethod"]="api_key";
+            var keyMode=ClaudeLogin.From(status,Data.ClaudeMode(status),verified);
+            check(keyMode.Scope==null&&keyMode.Target(null,true)==null,"an API-only CLI cannot opt into standalone usage");
             var child=new ProcessStartInfo();child.EnvironmentVariables.Clear();
             child.EnvironmentVariables["ANTHROPIC_API_KEY"]="test-only";
             child.EnvironmentVariables["CLAUDE_CODE_OAUTH_TOKEN"]="test-only";
@@ -118,6 +192,13 @@ namespace AgentQuota
         {
             var d=new Snapshot{Seen=t-600,Source="桌面 Team · 上次读数",Items={new Limit{Label=TeamUsage.Session,Left=64}}};
             Func<long,Snapshot> live=when=>TeamProbe.Decode(Modern(Row("session",33,when+3600)),when);
+            using(var startup=new TeamChannel())
+            {
+                startup.Bind(true,"A");var token=startup.Begin(t,false);
+                startup.Bind(true,"A","Team");
+                check(startup.Complete(token,live(t+1),t+1) && startup.Starts==1 && startup.Latest!=null,
+                    "first login information does not abort a matching in-flight desktop query");
+            }
             using(var c=new TeamChannel())
             {
                 c.Bind(false,"A");check(c.Begin(t,true)==null&&c.Begin(t,false)==null,"default off blocks manual and scheduled queries");
@@ -130,6 +211,8 @@ namespace AgentQuota
                 c.Bind(true,"B");check(!c.Complete(old,live(t+62),t+62)&&c.Latest==null,"late reply after org switch discarded");
                 var b=c.Begin(t+120,false);var fresh=live(t+122);
                 check(c.Complete(b,fresh,t+122)&&c.Next==t+422&&c.Choose(d,t+122)==fresh,"five-minute polling independent from Desktop");
+                var differentPlan=new Snapshot{Seen=t-10,Plan="Pro",Source="Claude 桌面 · 用量页",Items={new Limit{Left=77}}};
+                check(c.Choose(differentPlan,t+122)==differentPlan,"different live Desktop plan cannot show a newer background response for the previous plan");
                 check(d.Seen==t-600&&d.Items[0].Left==64,"Desktop cache remains separate");
                 var newer=new Snapshot{Seen=t+180,Items={new Limit{Left=32}}};
                 check(c.Choose(newer,t+182)==newer,"newer live Desktop replaces entire query snapshot");
@@ -149,6 +232,11 @@ namespace AgentQuota
                 var recovered=c.Begin(t+2465,false);c.Complete(recovered,live(t+2466),t+2466);
                 check(c.Error==""&&c.Next==t+2766,"recovery restores schedule");
                 c.Bind(true,"C");check(c.Latest==null&&c.Choose(d,t+2466)==d,"changing identity drops successful result too");
+                c.Bind(true,"C","Pro");var firstPersonal=c.Begin(t+2550,false);
+                c.Bind(true,"C","Max");
+                check(!c.Complete(firstPersonal,live(t+2551),t+2551)&&c.Latest==null,"late response after plan switch is discarded");
+                var secondPersonal=c.Begin(t+2611,false);
+                check(c.Complete(secondPersonal,live(t+2612),t+2612)&&c.Latest==null&&c.Error=="套餐不一致","same account response for different plan remains hidden");
             }
         }
         internal static void Test(Action<bool,string> check)

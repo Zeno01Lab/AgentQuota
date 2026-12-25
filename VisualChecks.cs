@@ -16,7 +16,7 @@ namespace AgentQuota
             m.Clock=t;m.Busy=false;m.AutoPage=true;m.Startup=LoginState.On;
             m.Code=new Snapshot{Seen=t-18,Source="Codex CLI",Items={
                 new Limit{Group="Codex",Label="7 天",Left=79,Reset=t+2*86400+9*3600+1500}}};
-            m.Desktop=new Snapshot{Seen=old?t-2088:t-65,Source=old?"桌面 Team · 上次读数":"Claude 桌面 · 用量页",Items={
+            m.Desktop=new Snapshot{Plan="Team",Seen=old?t-2088:t-65,Source=old?"桌面 Team · 上次读数":"Claude 桌面 · 用量页",Items={
                 new Limit{Group=TeamUsage.Group,Label=TeamUsage.Session,Left=27,Reset=t+6725},
                 new Limit{Group=TeamUsage.Group,Label=TeamUsage.Week,Left=71,Reset=t+2*86400+8*3600},
                 new Limit{Group=TeamUsage.Group,Label=TeamUsage.Fable,Left=18,Reset=t+2*86400+8*3600}}};
@@ -111,8 +111,8 @@ namespace AgentQuota
             long t=new DateTimeOffset(2034,8,24,9,0,0,TimeZoneInfo.Local.GetUtcOffset(new DateTime(2034,8,24))).ToUnixTimeSeconds();
             using(var d=visual.RenderOpen())
             {
-                d.DrawRectangle(Art.B("#DEE8F1"),null,new Rect(0,0,1287,663));
-                d.DrawRectangle(Art.Grad("#182D40","#09121F",82),null,new Rect(0,0,179,663));
+                d.DrawRectangle(Art.B("#DEE8F1"),null,new Rect(0,0,1287,726));
+                d.DrawRectangle(Art.Grad("#182D40","#09121F",82),null,new Rect(0,0,179,726));
                 Art.Label(d,"悬浮球",89,24,14,Art.Ink,1,true);
                 Load(m,t,false);Paint(d,m,Surface.Orb,23,55);
                 Art.Label(d,"用量页已打开",89,201,12,Art.Soft,1);
@@ -127,12 +127,12 @@ namespace AgentQuota
                 Art.Label(d,"重置消息",932,24,14,"#183245",0,true);
                 Paint(d,m,Surface.News,918,39);
                 Art.Label(d,"界面测试图，数字与消息仅用于检查排版。",929,599,11.5,"#476579");
-                d.PushTransform(new TranslateTransform(190,487));new NewsNotice(list).Paint(d);d.Pop();
-                d.PushTransform(new TranslateTransform(554,487));new NewsNotice(new List<ResetStory>{list[0]}).Paint(d);d.Pop();
+                d.PushTransform(new TranslateTransform(190,545));new NewsNotice(list).Paint(d);d.Pop();
+                d.PushTransform(new TranslateTransform(554,545));new NewsNotice(new List<ResetStory>{list[0]}).Paint(d);d.Pop();
                 Art.Label(d,"单击进入消息页，右上角可直接关闭提醒。",934,528,12.5,"#1F435B",0,true);
                 Art.Label(d,"提前线索只提醒一次，不会改写实际额度。",934,553,12.5,"#1F435B");
             }
-            File.WriteAllBytes(file,Png(visual,1287,663,scale));
+            File.WriteAllBytes(file,Png(visual,1287,726,scale));
         }
     }
 }

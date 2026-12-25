@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Text.RegularExpressions;
 using System.Windows.Automation;
 
@@ -28,13 +29,15 @@ namespace AgentQuota
             try
             {
                 if(settings==null||Status!="usage"||Lines.Count==0)return false;
-                if(!TeamUsage.In(Lines[0],"Your usage limits Team","Plan usage limits Team","你的使用限额 Team","你的用量限额 Team","使用量上限 Team"))return false;
+                if(!ClaudePlan.Windows(TeamUsage.PlanOf(Lines)))return false;
                 var buttons=settings.FindAll(TreeScope.Descendants,ExactButton);
                 if(buttons.Count!=1)return false;
                 var el=buttons[0];
                 if(!el.Current.IsEnabled||el.Current.ControlType!=ControlType.Button)return false;
                 var next=TreeWalker.ControlViewWalker.GetNextSibling(el);
                 if(next==null||next.Current.ControlType!=ControlType.Text||!SafePair(el.Current.Name,Clean(next.Current.Name)))return false;
+                if(TeamUsage.BareTitle(Lines[0]) && (Lines.Count<2 || settings.FindFirst(TreeScope.Descendants,
+                    new PropertyCondition(AutomationElement.NameProperty,Lines[1]))==null))return false;
                 if(settings.FindFirst(TreeScope.Descendants,
                     new PropertyCondition(AutomationElement.NameProperty,Lines[0]))==null)return false;
                 object pattern;
@@ -49,7 +52,7 @@ namespace AgentQuota
             catch(Exception){return false;}
         }
         static readonly Regex Allowed=new Regex(
-            @"^(?:Your usage limits(?:\s+Team)?|Team|Plan usage limits(?:\s+Team)?|Current session|Weekly limits|All models|Fable(?: only)?|Sonnet(?: only)?|Opus(?: only)?|Resets (?:in |at |on )?[\w ,.:\-]{1,49}|[0-9]{1,3}(?:\.[0-9]{1,2})?\s*%\s*used|Last updated\s*:?\s*[\w :.]{1,38}|Usage we.re covering for you|Extra usage|Usage credits|Limit resets|No usage yet|Session starts when you send a message|你的使用限额(?:\s*Team)?|你的用量限额(?:\s*Team)?|使用量上限(?:\s*Team)?|当前会话|本次会话|每周限额|每周限制|所有模型|全部模型|(?:已用|已使用)\s*\d{1,3}(?:\.\d+)?\s*%|(?:上次更新|最后更新|更新于)[\w :：.]{1,39}|[\w :：,.]{1,32}重置|重置(?:时间)?[：: \w,\.]{1,32})$",
+            @"^(?:Current session|Weekly limits|All models|Fable(?: only)?|Sonnet(?: only)?|Opus(?: only)?|Resets (?:in |at |on )?[\w ,.:\-]{1,49}|[0-9]{1,3}(?:\.[0-9]{1,2})?\s*%\s*used|Last updated\s*:?\s*[\w :.]{1,38}|Usage we.re covering for you|Extra usage|Usage credits|Limit resets|Spend limit|Spending limits|额外用量|用量积分|支出上限|No usage yet|Session starts when you send a message|当前会话|本次会话|每周限额|每周限制|所有模型|全部模型|(?:已用|已使用)\s*\d{1,3}(?:\.\d+)?\s*%|(?:上次更新|最后更新|更新于)[\w :：.]{1,39}|[\w :：,.]{1,32}重置|重置(?:时间)?[：: \w,\.]{1,32})$",
             RegexOptions.IgnoreCase|RegexOptions.CultureInvariant);
         static string Clean(string s)
         {
@@ -91,24 +94,41 @@ namespace AgentQuota
                     new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.Button),
                     new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.Header),
                     new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.HeaderItem)));
-                bool active=false,finished=false;
-                foreach(AutomationElement el in texts)
-                {
-                    string s=Clean(el.Cached.Name);
-                    if(s.Length==0)continue;
-                    if(Regex.IsMatch(s,@"^(Your|Plan) usage limits\s+(?:Pro|Max|Ultra|Enterprise|Free)\b",RegexOptions.IgnoreCase))
-                    {output.Lines.Clear();output.Status="other-plan";return output;}
-                    if(!Allowed.IsMatch(s))continue;
-                    if(Regex.IsMatch(s,@"^(?:(?:Your|Plan) usage limits|你的使用限额|你的用量限额|使用量上限)",RegexOptions.IgnoreCase)) active=true;
-                    if(!active)continue;
-                    if(Regex.IsMatch(s,@"^(Usage we.re covering for you|Extra usage|Usage credits|Limit resets)$",RegexOptions.IgnoreCase)) finished=true;
-                    if(finished && !Regex.IsMatch(s,@"^(Last updated|上次更新|最后更新|更新于)",RegexOptions.IgnoreCase))continue;
-                    if(output.Lines.Count>=64){output.Lines.Clear();output.Status="format";return output;}
-                    output.Lines.Add(s);
-                }
+                output.Collect(texts.Cast<AutomationElement>().Select(el=>el.Cached.Name));
             }
-            if(output.Lines.Count>0) output.Status="usage";
             return output;
+        }
+        // Keep only recognized quota tokens. A separate plan badge must immediately follow
+        // its title. Do not scan arbitrary labels for a later reference to a different plan.
+        internal void Collect(IEnumerable<string> labels)
+        {
+            bool active=false,finished=false,needPlan=false;
+            Lines.Clear();Status="usage-closed";
+            foreach(string raw in labels)
+            {
+                string s=Clean(raw);
+                if(s.Length==0)continue;
+                if(TeamUsage.IsTitle(s))
+                {
+                    if(active){Lines.Clear();Status="format";return;}
+                    active=true;needPlan=TeamUsage.BareTitle(s);
+                    if(!needPlan && TeamUsage.PlanOf(new[]{s})==""){Status="other-plan";return;}
+                    Lines.Add(s);Status="usage";continue;
+                }
+                if(!active)continue;
+                if(needPlan)
+                {
+                    if(ClaudePlan.Name(s)==""){Lines.Clear();Status="other-plan";return;}
+                    Lines.Add(s);needPlan=false;continue;
+                }
+                if(!finished && ClaudePlan.Name(s)!=""){Lines.Clear();Status="format";return;}
+                if(!Allowed.IsMatch(s))continue;
+                if(Regex.IsMatch(s,@"^(Usage we.re covering for you|Extra usage|Usage credits|Limit resets|Spend limit|Spending limits|额外用量|用量积分|支出上限)$",RegexOptions.IgnoreCase))finished=true;
+                if(finished && !Regex.IsMatch(s,@"^(Last updated|上次更新|最后更新|更新于)",RegexOptions.IgnoreCase))continue;
+                if(Lines.Count>=64){Lines.Clear();Status="format";return;}
+                Lines.Add(s);
+            }
+            if(needPlan){Lines.Clear();Status="other-plan";}
         }
         internal static DesktopPage Read()
         {

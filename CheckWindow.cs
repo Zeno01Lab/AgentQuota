@@ -76,7 +76,7 @@ namespace AgentQuota
             foreach(var scale in new[]{1d,1.25,1.5,2.0})
             foreach(double x in new[]{0,.1,.5,.87,1.0})
             foreach(double y in new[]{0,.4,1.0})
-            foreach(var size in new[]{new Size(132,132),new Size(360,384),new Size(360,432),new Size(360,438),new Size(360,446),new Size(360,494)})
+            foreach(var size in new[]{new Size(132,132),new Size(360,384),new Size(360,492),new Size(360,438),new Size(360,446),new Size(360,494)})
             {
                 var bounds=Placement.Bounds(r,scale,size.Width,size.Height,x,y);
                 if(!r.Contains(bounds))throw new InvalidOperationException("screen containment");
@@ -104,15 +104,15 @@ namespace AgentQuota
                 Verify(!prefs.OpenPanel&&prefs.AutoPage&&prefs.X==1&&!prefs.TeamSync&&prefs.NewsEnabled,"ball and no background Team requests by default");
                 File.WriteAllText(f,"{\"screen\":\"One\",\"x\":0.42,\"y\":0.5,\"refresh\":false,\"panel\":true}");
                 var v4=Preferences.Read(f);
-                Verify(!v4.TeamSync&&v4.NewsEnabled&&v4.OpenPanel&&!v4.AutoPage&&v4.X==.42,"v4 preferences do not opt in");
+                Verify(v4.ShowClaude&&!v4.TeamSync&&v4.NewsEnabled&&v4.OpenPanel&&!v4.AutoPage&&v4.X==.42,"v4 preferences do not opt in");
                 File.WriteAllText(f,"{\"teamSync\":\"true\"}");
                 Verify(!Preferences.Read(f).TeamSync,"opt-in must be boolean");
-                prefs.TeamSync=true;prefs.NewsEnabled=false;
+                prefs.TeamSync=true;prefs.NewsEnabled=false;prefs.ShowClaude=false;
                 prefs.X=.741;prefs.Y=.123;prefs.OpenPanel=true;prefs.AutoPage=false;prefs.Monitor="display-test";
                 Verify(prefs.Write(f),"save local preferences");
                 var saved=Preferences.Read(f);
                 Verify(saved.Monitor==prefs.Monitor&&saved.X==.741&&saved.Y==.123&&saved.OpenPanel&&!saved.AutoPage,"restore position and choices");
-                Verify(saved.TeamSync&&!saved.NewsEnabled,"explicit opt-in survives relaunch");
+                Verify(saved.TeamSync&&!saved.NewsEnabled&&!saved.ShowClaude,"explicit opt-in survives relaunch");
                 saved.TeamSync=false;
                 Verify(saved.Write(f)&&!Preferences.Read(f).TeamSync,"opt-out survives relaunch");
                 File.WriteAllText(f,"invalid");
@@ -148,11 +148,17 @@ namespace AgentQuota
                 !Viewer.SearchLink(2).Contains("ChatGPT")&&Viewer.SearchLink(0).EndsWith("&f=live"),"optional X search has only preset terms");
             w.Command("refresh");Verify(!m.News.Busy&&!m.News.Enabled&&w.TeamStarts==0,"test viewer does not query news or Team");
             w.Command("back");Verify(m.View==Surface.Panel,"back from news");
-            w.Command("settings");Verify(m.View==Surface.Settings&&m.Height==432,"settings page");
+            w.Command("settings");Verify(m.View==Surface.Settings&&m.Height==492,"settings page");
             Verify(m.Hit(new Point(80,91))=="startup"&&m.Hit(new Point(90,207))=="auto"&&m.Hit(new Point(84,267))=="openPanel","login, Desktop refresh and open mode are separate");
             Verify(m.Hit(new Point(90,151))=="teamSync"&&m.Hit(new Point(317,150))=="teamSync"&&!m.TeamSync,"opt-in row and switch hit area");
-            Verify(m.Hit(new Point(70,393))=="home"&&m.Hit(new Point(254,393))=="back","settings footer targets");
+            Verify(m.Hit(new Point(70,453))=="home"&&m.Hit(new Point(254,453))=="back","settings footer targets");
             Verify(m.Hit(new Point(95,334))=="resetNews","news switch hit area");
+            Verify(m.ShowClaude&&m.Hit(new Point(85,390))=="showClaude","Claude row can be hidden");
+            w.Command("showClaude");w.Command("back");
+            Verify(!m.ShowClaude&&m.Height==m.TeamTop+13 && m.Hit(new Point(85,m.TeamTop+1))=="" &&
+                !m.Hint("orb").Contains("Claude") && w.TeamStarts==0,"Codex alone has no hidden row, countdown or tooltip");
+            w.Command("settings");w.Command("showClaude");
+            Verify(m.ShowClaude&&!m.TeamSync,"restoring Claude keeps user choices without new opt-in");
             w.Command("resetNews");Verify(m.News.Enabled&&!m.TeamSync&&!m.News.Busy,"news and Team opt-in are independent");
             w.Command("resetNews");Verify(!m.News.Enabled&&!m.News.Busy,"switch off stops news");
             w.Command("teamSync");Verify(m.TeamSync&&!m.SyncBusy&&w.TeamStarts==0,"select sync in unstarted window has no side effects");
@@ -202,6 +208,18 @@ namespace AgentQuota
             Verify(dial.Hint("team").Contains("桌面来源"),"background failure is explicit");
             dial.View=Surface.Panel;dial.LayoutMeter();
             Verify(dial.Height==384&&dial.TeamTop==148&&dial.CliTop==339,"three desktop windows do not overlap CLI");
+            var when=dial.Clock;
+            var hintDial=new Meter{Clock=when,News=dial.News};
+            hintDial.Desktop=new Snapshot{Plan="Ultra",Seen=when,Source="Claude Code 状态行",Items={new Limit{Group=TeamUsage.Group,Label=TeamUsage.Week,Left=32}}};
+            Verify(Meter.Primary(hintDial.Desktop,false).Label==TeamUsage.Week && hintDial.Hint("orb").Contains("Ultra"),"weekly-only plan does not invent a short window");
+            hintDial.Desktop.Items.Insert(0,new Limit{Group=TeamUsage.Group,Label=TeamUsage.Opus,Left=7});
+            Verify(Meter.Primary(hintDial.Desktop,false).Label==TeamUsage.Week,"all-model week wins even if a model is listed first");
+            hintDial.Desktop.Items.RemoveAt(1);
+            Verify(Meter.Primary(hintDial.Desktop,false)==null,"scoped weekly cap is never the main Claude balance");
+            hintDial.Desktop=ClaudePlan.Empty("Free");
+            Verify(Meter.Primary(hintDial.Desktop,false)==null&&hintDial.Hint("orb").Contains("Free"),"unmetered account has no ghost percentage");
+            hintDial.Desktop=ClaudePlan.Empty("Enterprise");
+            Verify(hintDial.Hint("orb").Contains("未提供固定额度"),"spend-only plan explains missing windows");
             dial.Clock+=7607;
             Verify(Meter.Primary(dial.Desktop,false).Remaining(dial.Clock)=="—"&&!dial.Desktop.Items[1].Expired(dial.Clock),"no substitution at reset");
             dial.View=Surface.Orb;dial.LayoutMeter();dial.Measure(new Size(132,132));dial.Arrange(new Rect(0,0,132,132));dial.UpdateLayout();

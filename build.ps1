@@ -5,10 +5,10 @@ $compiler = Join-Path $framework 'csc.exe'
 $out = Join-Path $PSScriptRoot 'out-v7'
 [void][System.IO.Directory]::CreateDirectory($out)
 $shared = @('/nologo','/utf8output','/codepage:65001','/optimize+','/platform:x64','/warn:4','/r:System.Web.Extensions.dll',
-    (Join-Path $PSScriptRoot 'Quota.cs'),(Join-Path $PSScriptRoot 'Bridge.cs'))
-& $compiler '/target:exe' '/main:AgentQuota.QuotaLine' "/out:$out\QuotaLine.exe" @shared
+    (Join-Path $PSScriptRoot 'Quota.cs'),(Join-Path $PSScriptRoot 'Bridge.cs'),(Join-Path $PSScriptRoot 'UsageIdentity.cs'),'/r:System.Runtime.Serialization.dll')
+& $compiler '/target:exe' '/define:QUOTALINE' '/main:AgentQuota.QuotaLine' "/out:$out\QuotaLine.exe" @shared
 if ($LASTEXITCODE -ne 0) { throw 'QuotaLine build failed' }
-$shared += @((Join-Path $PSScriptRoot 'Readers.cs'),(Join-Path $PSScriptRoot 'TeamProbe.cs'),(Join-Path $PSScriptRoot 'TeamChannel.cs'),'/r:System.Runtime.Serialization.dll','/r:System.Net.Http.dll','/r:System.Xml.Linq.dll',
+$shared += @((Join-Path $PSScriptRoot 'Readers.cs'),(Join-Path $PSScriptRoot 'TeamProbe.cs'),(Join-Path $PSScriptRoot 'TeamChannel.cs'),'/r:System.Net.Http.dll','/r:System.Xml.Linq.dll',
     (Join-Path $PSScriptRoot 'ResetStory.cs'),(Join-Path $PSScriptRoot 'ResetFeed.cs'),(Join-Path $PSScriptRoot 'ResetDesk.cs'),(Join-Path $PSScriptRoot 'ResetForecast.cs'),(Join-Path $PSScriptRoot 'DesktopPage.cs'),
     (Join-Path $PSScriptRoot 'DesktopReader.cs'),(Join-Path $PSScriptRoot 'TeamUsage.cs'),
     '/r:System.Security.dll',"/r:$framework\WPF\UIAutomationClient.dll","/r:$framework\WPF\UIAutomationTypes.dll","/r:$framework\WPF\WindowsBase.dll")

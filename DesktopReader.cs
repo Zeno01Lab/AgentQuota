@@ -30,14 +30,13 @@ namespace AgentQuota
         }
         internal static ActiveProfile FromSettings(Obj config,string directory)
         {
-            Guid org,account;
-            if(!Guid.TryParseExact(Data.Get(config,"lastActiveOrgUuid") as string,"D",out org)||org==Guid.Empty||
-               !Guid.TryParseExact(Data.Get(config,"lastKnownAccountUuid") as string,"D",out account)||account==Guid.Empty)return null;
-            return new ActiveProfile {Folder=directory,Org=org.ToString("D"),
-                Scope=Hash("desktop-usage-v3|"+account.ToString("D")+"|"+org.ToString("D"))};
+            var key=CliIdentity.Key.Create(Data.Get(config,"lastKnownAccountUuid") as string,Data.Get(config,"lastActiveOrgUuid") as string);
+            return key==null?null:new ActiveProfile{Folder=directory,Org=key.Org,Scope=key.Scope};
         }
-        internal static ActiveProfile Read()
+        internal static ActiveProfile Read(){bool ignored;return Read(out ignored);}
+        internal static ActiveProfile Read(out bool noDesktop)
         {
+            noDesktop=false;
             try
             {
                 string home=Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
@@ -48,10 +47,13 @@ namespace AgentQuota
                 {
                     var dir=Path.Combine(home,rel);
                     var file=Path.Combine(dir,"config.json");
-                    if(!File.Exists(file))continue;
+                    try{File.GetAttributes(file);}
+                    catch(FileNotFoundException){continue;}
+                    catch(DirectoryNotFoundException){continue;}
                     if((File.GetAttributes(dir)&FileAttributes.ReparsePoint)!=0)return null;
                     return FromSettings(FileJson(file,1024*1024),dir);
                 }
+                noDesktop=true;
             }
             catch(Exception){}
             return null;
@@ -96,16 +98,23 @@ namespace AgentQuota
         internal static string DefaultFile
         {
             get{return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "AgentQuota","team-last-v3.bin");}
+                "AgentQuota","claude-last-v4.bin");}
         }
-        static byte[] Bind(string scope){return Encoding.UTF8.GetBytes("AgentQuota.v3/"+scope);}
+        static byte[] Bind(string scope){return Encoding.UTF8.GetBytes("AgentQuota.v4/"+scope);}
         internal static bool Save(string path,string scope,Snapshot page)
         {
-            if(String.IsNullOrEmpty(path)||String.IsNullOrEmpty(scope)||page==null||page.Items.Count==0||page.Failed)return false;
+            if(page==null||page.Items.Count==0||page.Failed||!ClaudePlan.Windows(page.Plan))return false;
+            return Store(path,scope,page);
+        }
+        // An empty, protected marker prevents a prior paid snapshot returning on restart.
+        internal static bool Invalidate(string path,string scope){return Store(path,scope,null);}
+        static bool Store(string path,string scope,Snapshot page)
+        {
+            if(String.IsNullOrEmpty(path)||String.IsNullOrEmpty(scope))return false;
             string token=null;
             try
             {
-                var body=new { version=3, seen=page.Seen, windows=page.Items.Select(w=>new {
+                object body=page==null?(object)new {version=4,empty=true}:new {version=4,plan=page.Plan,seen=page.Seen, windows=page.Items.Select(w=>new {
                     slot=Array.IndexOf(TeamUsage.Labels,w.Label),left=w.Left,reset=w.Reset,approx=w.Approximate}).ToArray() };
                 var bytes=Encoding.UTF8.GetBytes(new JavaScriptSerializer().Serialize(body));
                 var payload=ProtectedData.Protect(bytes,Bind(scope),DataProtectionScope.CurrentUser);
@@ -131,9 +140,10 @@ namespace AgentQuota
                 Obj obj=Data.Parse(Encoding.UTF8.GetString(bytes));
                 var time=Data.Epoch(obj,"seen");
                 var rows=Data.Get(obj,"windows") as object[];
-                if(Data.Number(obj,"version")!=3 || !time.HasValue || time>now+30 || time<now-7*86400 ||
+                string plan=ClaudePlan.Name(Data.Get(obj,"plan") as string);
+                if(Data.Number(obj,"version")!=4 || !ClaudePlan.Windows(plan) || !time.HasValue || time>now+30 || time<now-7*86400 ||
                    rows==null || rows.Length>TeamUsage.Labels.Length)return null;
-                var page=new Snapshot{Seen=time.Value,Source="桌面 Team · 上次读数"};
+                var page=new Snapshot{Plan=plan,Seen=time.Value,Source="桌面 "+plan+" · 上次读数"};
                 foreach(var entry in rows)
                 {
                     var row=entry as Obj;
@@ -164,7 +174,8 @@ namespace AgentQuota
         {
             if(saved==null)return Missing("Claude → Settings → Usage");
             if(saved.Seen>now+60 || saved.Seen<now-7*86400)return Missing("桌面读数已过期");
-            var output=new Snapshot{Seen=saved.Seen,Source="桌面 Team · 上次读数",Failed=saved.Failed};
+            if(saved.Items.Count==0)return saved;
+            var output=new Snapshot{Plan=saved.Plan,Seen=saved.Seen,Source="桌面 "+saved.Plan+" · 上次读数",Failed=saved.Failed};
             foreach(var old in saved.Items)
             {
                 var keep=new Limit{Label=old.Label,Group=TeamUsage.Group,Left=old.Left,
@@ -183,6 +194,11 @@ namespace AgentQuota
                 Saved=lastPage!=null;
             }
             var parsed=TeamUsage.Parse(live.Lines.ToArray(),now,zone);
+            if(lastPage!=null && lastPage.Items.Count>0 && ((parsed!=null && lastPage.Plan!=parsed.Plan) ||
+                (parsed==null && (live.Status=="other-plan" || live.Status=="format" || live.Status=="usage"))))
+            {
+                TeamCache.Invalidate(file,scope);lastPage=null;Saved=false;signature=null;lastAge=-1;
+            }
             if(parsed!=null)
             {
                 var fingerprint=String.Join("|",live.Lines.Where(s=>!TeamUsage.PageAge(s).HasValue));
@@ -210,13 +226,16 @@ namespace AgentQuota
             if(live.Status=="other-plan"||live.Status=="format"||live.Status=="usage")
             {
                 lastPage=null;Saved=false;
-                return Missing("未确认 Team 页面或字段已变化");
+                string found=TeamUsage.PlanOf(live.Lines);
+                if(found!=""){lastPage=ClaudePlan.Empty(found);lastPage.Seen=now;return lastPage;}
+                return Missing("无法识别套餐或用量页格式");
             }
             return Last(lastPage,now);
         }
         internal long LastRequest;
         internal bool RefreshRequested,RefreshUnavailable;
         internal string VerifiedScope {get;private set;}
+        internal bool NoDesktop {get;private set;}
         internal static bool Due(bool enabled,long now,long last,long? pageAge,bool goodPage)
         {
             return enabled && goodPage && pageAge.HasValue && pageAge>=300 &&
@@ -224,18 +243,21 @@ namespace AgentQuota
         }
         public Snapshot Read(bool autoRefresh=false)
         {
-            VerifiedScope=null;
+            VerifiedScope=null;NoDesktop=false;
             RefreshRequested=RefreshUnavailable=false;
             try
             {
-                var pre=ActiveProfile.Read();
-                if(pre==null)return Missing("未确认 Claude 桌面工作区");
+                bool none;
+                var pre=ActiveProfile.Read(out none);
+                NoDesktop=none;
+                if(pre==null)return Missing(none?"未检测到 Claude Desktop":"未确认 Claude 桌面工作区");
                 DesktopPage live=DesktopPage.Read();
                 var now=Data.Now();
                 var post=ActiveProfile.Read();
                 if(post==null || pre.Scope!=post.Scope)return Missing("工作区切换中 · 等待重读");
                 var view=Resolve(pre.Scope,live,now,TimeZoneInfo.Local);
-                if(live.Status!="other-plan")VerifiedScope=pre.Scope;
+                if(live.Status!="other-plan"&&live.Status!="format"&&view.Plan!="Free" &&
+                    (live.Status!="usage"||view.Plan!=""))VerifiedScope=pre.Scope;
                 long? age=live.Lines.Select(x=>TeamUsage.PageAge(x)).LastOrDefault(v=>v.HasValue);
                 if(Due(autoRefresh,now,LastRequest,age,live.Status=="usage" && !view.Failed && view.Items.Count>0))
                 {

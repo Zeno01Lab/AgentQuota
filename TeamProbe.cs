@@ -4,52 +4,12 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
-using System.Runtime.Serialization;
-using System.Runtime.Serialization.Json;
 using System.Security.Cryptography.X509Certificates;
 using System.Text.RegularExpressions;
 using Obj=System.Collections.Generic.Dictionary<string,object>;
 
 namespace AgentQuota
 {
-    // Only the two identity fields of Claude Code's non-secret account metadata
-    // are deserialized. No credential files, browser sessions or user prompts.
-    [DataContract]
-    internal sealed class CliIdentity
-    {
-        [DataMember(Name="oauthAccount")] internal Identifiers Account {get;set;}
-        [DataContract]
-        internal sealed class Identifiers
-        {
-            [DataMember(Name="accountUuid")] internal string User {get;set;}
-            [DataMember(Name="organizationUuid")] internal string Org {get;set;}
-        }
-        internal static string ScopeFrom(Stream json)
-        {
-            var profile=(CliIdentity)new DataContractJsonSerializer(typeof(CliIdentity)).ReadObject(json);
-            if(profile==null || profile.Account==null)return null;
-            var active=ActiveProfile.FromSettings(new Obj {
-                {"lastActiveOrgUuid",profile.Account.Org},{"lastKnownAccountUuid",profile.Account.User}
-            },"");
-            return active==null?null:active.Scope;
-        }
-        internal static bool Matches(string expected)
-        {
-            try
-            {
-                if(String.IsNullOrWhiteSpace(expected))return false;
-                var home=Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-                if(String.IsNullOrEmpty(home)||!Path.IsPathRooted(home)||home.StartsWith(@"\\"))return false;
-                var file=Path.Combine(home,".claude.json");
-                if(File.Exists(Path.Combine(home,".claude",".claude.json")) ||
-                    (File.GetAttributes(file)&FileAttributes.ReparsePoint)!=0)return false;
-                using(var s=File.Open(file,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete))
-                    return s.Length>2 && s.Length<=8388608 && ScopeFrom(s)==expected;
-            }
-            catch(Exception){return false;}
-        }
-    }
-
     // Ask Windows to validate the signed file locally. No trust prompts or downloads.
     internal static class ClaudeBinary
     {
@@ -105,7 +65,7 @@ namespace AgentQuota
 
     internal static class TeamProbe
     {
-        internal const string Source="Claude Code · 同账号 Team";
+        internal const string Source="Claude Code · 后台查询";
         internal const string Args="-p --safe-mode --restricted --strict-mcp-config --no-chrome --no-session-persistence --tools \"\" --input-format stream-json --output-format stream-json --verbose";
         // A single SDK control frame. No user turn, no inference and no interactive fallback.
         internal const string Request=@"{""type"":""control_request"",""request_id"":""widget-usage"",""request"":{""subtype"":""get_usage"",""skip_behaviors"":true}}";
@@ -121,13 +81,25 @@ namespace AgentQuota
                     "CLAUDE_CODE_SIMPLE","CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"})
                 if(!String.IsNullOrEmpty(env[name]))throw new NotSupportedException();
         }
+        internal static ActiveProfile MatchProfile(string expected,ActiveProfile desktop,bool noDesktop,CliIdentity.Key cli)
+        {
+            if(cli==null||String.IsNullOrEmpty(expected))return null;
+            if(desktop!=null)return desktop.Scope==expected&&cli.Scope==expected?desktop:null;
+            if(!noDesktop || expected!="cli/"+cli.Scope)return null;
+            return new ActiveProfile{Scope=cli.Scope,Org=cli.Org};
+        }
+        internal static ActiveProfile MatchCurrent(string expected)
+        {
+            bool none;var desktop=ActiveProfile.Read(out none);
+            return MatchProfile(expected,desktop,none,CliIdentity.Current());
+        }
         internal static bool AcceptLogin(Obj status,ActiveProfile profile)
         {
             Guid org;
             return profile!=null && Object.Equals(Data.Get(status,"loggedIn"),true) &&
                 Object.Equals(Data.Get(status,"authMethod"),"claude.ai") &&
                 Object.Equals(Data.Get(status,"apiProvider"),"firstParty") &&
-                Object.Equals(Data.Get(status,"subscriptionType"),"team") &&
+                ClaudePlan.Windows(ClaudePlan.Name(Data.Get(status,"subscriptionType") as string)) &&
                 Data.Get(status,"apiKeySource")==null &&
                 Guid.TryParseExact(Data.Get(status,"orgId") as string,"D",out org) && org.ToString("D")==profile.Org;
         }
@@ -166,6 +138,13 @@ namespace AgentQuota
         {
             return Snapshot.Info(reason,Source,true);
         }
+        internal static Snapshot DecodeFor(Obj frame,long now,string verifiedPlan)
+        {
+            var result=Decode(frame,now);
+            if(result!=null && result.Plan!="" && (result.Plan!=verifiedPlan || !ClaudePlan.Windows(verifiedPlan)))
+                return Error("查询期间套餐已变化");
+            return result;
+        }
         internal static Snapshot Decode(Obj frame,long now)
         {
             var response=Data.Child(frame,"response");
@@ -173,11 +152,12 @@ namespace AgentQuota
                !Object.Equals(Data.Get(response,"request_id"),"widget-usage"))return null;
             if(!Object.Equals(Data.Get(response,"subtype"),"success"))return Error("CLI 暂不支持用量查询");
             var body=Data.Child(response,"response");
-            if(!Object.Equals(Data.Get(body,"subscription_type"),"team"))return Error("未确认 Team 登录");
+            string plan=ClaudePlan.Name(Data.Get(body,"subscription_type") as string);
+            if(!ClaudePlan.Windows(plan))return Error("未确认受支持的订阅");
             var limits=Data.Child(body,"rate_limits");
             if(!Object.Equals(Data.Get(body,"rate_limits_available"),true)||limits==null)
                 return Error("CLI 未返回额度");
-            var result=new Snapshot{Seen=now,Source=Source};
+            var result=new Snapshot{Plan=plan,Seen=now,Source=Source};
             try
             {
                 var rows=Data.Get(limits,"limits") as object[];
@@ -196,13 +176,25 @@ namespace AgentQuota
                 else
                 {
                     string[] legacy={"five_hour","seven_day","seven_day_fable","seven_day_sonnet","seven_day_opus"};
-                    for(int i=0;i<legacy.Length;i++)Add(result,Data.Child(limits,legacy[i]),TeamUsage.Labels[i],"utilization");
+                    for(int i=0;i<legacy.Length;i++)
+                    {
+                        var row=Data.Child(limits,legacy[i]);
+                        Add(result,row,TeamUsage.Labels[i],Data.Get(row,"utilization")!=null?"utilization":"used_percentage");
+                    }
                 }
             }
             catch(InvalidDataException){return Error("CLI 返回重复窗口");}
             result.Items.Sort((a,b)=>Array.IndexOf(TeamUsage.Labels,a.Label).CompareTo(Array.IndexOf(TeamUsage.Labels,b.Label)));
             if(!result.Items.Any(x=>x.Label==TeamUsage.Session||x.Label==TeamUsage.Week))
+            {
+                if(plan=="Enterprise" && Data.Child(limits,"spend_limit")!=null)
+                {
+                    var info=ClaudePlan.Empty(plan);
+                    info.Seen=now;
+                    return info;
+                }
                 return Error("CLI 缺少主要额度");
+            }
             return result;
         }
     }
@@ -213,35 +205,34 @@ namespace AgentQuota
         {
             try
             {
-                var pre=ActiveProfile.Read();
-                if(pre==null||expected!=pre.Scope||!CliIdentity.Matches(expected))return TeamProbe.Error("请核对账号与 Team");
+                var pre=TeamProbe.MatchCurrent(expected);
+                if(pre==null)return TeamProbe.Error("请核对账号与工作区");
                 string path=Locate(false);
                 if(path==null)return TeamProbe.Error("未找到 Claude Code");
                 // Hold the current executable against replacement while checking it and spawning both commands.
                 using(var locked=File.Open(path,FileMode.Open,FileAccess.Read,FileShare.Read))
                 {
                     if(!ClaudeBinary.Signed(path))return TeamProbe.Error("未确认 CLI 签名");
-                    bool valid=Execute(path,"--safe-mode auth status --json",p=>{
+                    string plan=Execute(path,"--safe-mode auth status --json",p=>{
                         p.StandardInput.Close();
                         string raw=p.StandardOutput.ReadToEnd();
-                        return raw.Length<65536 && TeamProbe.AcceptLogin(Data.Parse(raw),pre);
+                        var status=raw.Length<65536?Data.Parse(raw):null;
+                        return TeamProbe.AcceptLogin(status,pre)?ClaudePlan.Name(Data.Get(status,"subscriptionType") as string):"";
                     },true);
-                    if(!valid||!CliIdentity.Matches(expected))return TeamProbe.Error("需登录相同 Team");
-                    var current=ActiveProfile.Read();
-                    if(current==null||current.Scope!=expected)return TeamProbe.Error("工作区已变化");
+                    if(plan=="")return TeamProbe.Error("请核对订阅和工作区");
+                    if(TeamProbe.MatchCurrent(expected)==null)return TeamProbe.Error("工作区已变化");
                     var data=Execute(path,TeamProbe.Args,p=>{
                         Write(p,TeamProbe.Request);
                         for(int i=0;i<24;i++)
                         {
                             var raw=p.StandardOutput.ReadLine();
                             if(raw==null||raw.Length>1048576)break;
-                            var parsed=TeamProbe.Decode(Data.Parse(raw),Data.Now());
+                            var parsed=TeamProbe.DecodeFor(Data.Parse(raw),Data.Now(),plan);
                             if(parsed!=null)return parsed;
                         }
                         return TeamProbe.Error("CLI 未完成查询");
                     },true);
-                    var post=ActiveProfile.Read();
-                    if(post==null||post.Scope!=expected||!CliIdentity.Matches(expected))
+                    if(TeamProbe.MatchCurrent(expected)==null)
                         return TeamProbe.Error("账号或工作区已变化");
                     return data;
                 }

@@ -62,7 +62,8 @@ namespace AgentQuota
             var unknown=TeamUsage.Parse(Fixture("unknown").Lines.ToArray(),t,UTC);
             check(unknown.Stale(t) && unknown.Failed,"unknown page age flagged");
             var nonTeam=Fixture();nonTeam.Lines[0]="Your usage limits Max";
-            check(TeamUsage.Parse(nonTeam.Lines.ToArray(),t,UTC)==null,"other plans rejected");
+            var personal=TeamUsage.Parse(nonTeam.Lines.ToArray(),t,UTC);
+            check(personal!=null && personal.Items[0].Left==77 && personal.Items[1].Left==39,"Max reads both windows from the desktop Usage page");
             var blank=Fixture();blank.Lines.RemoveAt(2);blank.Lines[2]="0% used";
             var noReset=TeamUsage.Parse(blank.Lines.ToArray(),t,UTC);
             check(noReset.Items[0].Left==100 && !noReset.Items[0].Reset.HasValue,"zero usage can have no running session");
@@ -117,6 +118,39 @@ namespace AgentQuota
             var closed=reader.Resolve(a.Scope,new DesktopPage(),t+950,UTC);
             check(closed.Items.Count==3 && closed.Seen==t+900 && closed.Source.Contains("上次"),"retains anchored deadlines on leaving Settings");
             check(reader.Resolve(b.Scope,new DesktopPage(),t+951,UTC).Items.Count==0,"workspace switch never inherits snapshot");
+            var swap=new DesktopReader(null);
+            var before=swap.Resolve(a.Scope,Fixture(),t,UTC);
+            var after=swap.Resolve(a.Scope,nonTeam,t+3,UTC);
+            var inactive=swap.Resolve(a.Scope,new DesktopPage(),t+4,UTC);
+            check(before.Plan=="Team" && after.Plan=="Max" && inactive.Plan=="Max" && inactive.Items[0].Left==77,"switching plan and leaving Usage preserves the new plan, not the old badge");
+            var free=Fixture();free.Lines[0]="Your usage limits Free";
+            var limited=swap.Resolve(a.Scope,free,t+7,UTC);
+            check(limited.Plan=="Free"&&limited.Items.Count==0&&swap.Resolve(a.Scope,new DesktopPage(),t+8,UTC).Items.Count==0,"Free clears paid limits without inventing a percentage");
+            foreach(string p in new[]{"Pro","Max","Max 5x","Max 20×","Max (5x)","Max (20x)","Ultra","Team","Enterprise"})
+            {
+                string expected=p.StartsWith("Max")?"Max":p;
+                var observed=new DesktopPage();
+                observed.Collect(new[]{"Settings","irrelevant","Plan usage limits "+p}.Concat(Fixture().Lines.Skip(1)));
+                var observedPage=TeamUsage.Parse(observed.Lines.ToArray(),t,UTC);
+                check(observed.Status=="usage"&&observedPage!=null&&observedPage.Plan==expected&&observedPage.Items.Count==3,p+" presentation through desktop label filter");
+                observed.Collect(new[]{"你的用量限额",p,"每周限额","全部模型","周一 上午5:45 重置","已用 61%","上次更新：刚刚"});
+                observedPage=TeamUsage.Parse(observed.Lines.ToArray(),t,UTC);
+                check(observedPage!=null&&observedPage.Plan==expected&&observedPage.Items.Count==1&&observedPage.Items[0].Left==39 &&
+                    observedPage.Items[0].Reset==At(28,5,45),p+" Chinese split label and weekly-only display");
+            }
+            var heading=new DesktopPage();
+            heading.Collect(new[]{"Plan usage limits · Pro plan","Current session","23% used","Last updated: just now"});
+            check(TeamUsage.PlanOf(heading.Lines)=="Pro","supported display punctuation and plan suffixes");
+            heading.Collect(new[]{"Plan usage limits Pro Plus","Current session","23% used","Last updated: just now"});
+            check(heading.Status=="other-plan" && heading.Lines.Count==0,"never match an unknown plan by partial name");
+            var unknownPage=new DesktopPage();
+            unknownPage.Collect(new[]{"Plan usage limits","Private experimental plan","Team","Current session","52% used"});
+            check(unknownPage.Lines.Count==0&&unknownPage.Status=="other-plan","unknown plan cannot adopt an unrelated Team label");
+            unknownPage.Collect(new[]{"Your usage limits Team","Current session","12% used","Plan usage limits Pro","Weekly limits","All models","15% used"});
+            check(unknownPage.Status=="format"&&unknownPage.Lines.Count==0,"never merge conflicting plans");
+            unknownPage.Collect(new[]{"Plan usage limits Enterprise","Spend limit","$30 / $50","64% used","Last updated: just now"});
+            var spend=swap.Resolve(a.Scope,unknownPage,t+20,UTC);
+            check(spend.Plan=="Enterprise"&&spend.Items.Count==0,"Enterprise spend is not percent of a session");
             var path=Path.Combine(Path.GetTempPath(),"agent-quota-fixture-"+Guid.NewGuid().ToString("N")+".dat");
             try
             {
@@ -127,6 +161,11 @@ namespace AgentQuota
                     check(TeamCache.Load(path,b.Scope,t)==null && TeamCache.Load(path,a.Scope,t+8*86400)==null,"other workspace or expired cache rejected");
                     check(!Encoding.UTF8.GetString(File.ReadAllBytes(path)).Contains("windows"),"no cleartext snapshot");
                     check(TeamCache.Save(path,a.Scope,refreshed) && TeamCache.Load(path,a.Scope,t+901).Seen==t+900,"atomic replacement of one saved reading");
+                    var persist=new DesktopReader(path);
+                    persist.Resolve(a.Scope,nonTeam,t+1000,UTC);
+                    check(TeamCache.Load(path,a.Scope,t+1001).Plan=="Max","protected cache records explicit plan on switch");
+                    persist.Resolve(a.Scope,free,t+1200,UTC);
+                    check(TeamCache.Load(path,a.Scope,t+1201)==null,"detected Free cannot revive a paid reading on restart");
                     File.WriteAllText(path,"invalid test data");
                     check(TeamCache.Load(path,a.Scope,t)==null,"corrupt cache ignored");
                 }

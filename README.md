@@ -1,47 +1,70 @@
 # AgentQuota
 
-在 Windows 桌面看 **Codex 和 Claude Team 还剩多少额度，什么时候重置**。小球可以拖到屏幕角落，点一下就能看本轮和每周的详情。
+**在 Windows 桌面看 Codex 和 Claude 还剩多少额度、什么时候重置。** 拖动悬浮球到屏幕角落，点一下看本轮、每周和分模型明细。v7.1.0 会自动识别 Claude 订阅计划，也可以只显示 Codex。
 
-**[下载 Windows x64 便携包 · v7.0.2](https://github.com/Zeno01Lab/AgentQuota/releases/download/v7.0.2/AgentQuota-v7.0.2-windows-x64.zip)**　·　[版本说明与源码](https://github.com/Zeno01Lab/AgentQuota/releases/tag/v7.0.2)　·　[校验值](https://github.com/Zeno01Lab/AgentQuota/releases/download/v7.0.2/SHA256SUMS.txt)　·　[隐私说明](docs/PRIVACY.md)
+**[下载 Windows x64 便携包 · v7.1.0](https://github.com/Zeno01Lab/AgentQuota/releases/download/v7.1.0/AgentQuota-v7.1.0-windows-x64.zip)**　·　[版本说明与源码](https://github.com/Zeno01Lab/AgentQuota/releases/tag/v7.1.0)　·　[SHA-256 校验值](https://github.com/Zeno01Lab/AgentQuota/releases/download/v7.1.0/SHA256SUMS.txt)　·　[数据与隐私](docs/PRIVACY.md)
 
-![AgentQuota 示例。蓝色 Codex 剩余 68%，橙色 Claude Team 剩余 32%，展开后可分别查看本轮和每周额度。](assets/hero.png)
+![AgentQuota 示例。蓝色是 Codex，橙色是 Claude，展开面板可以查看各自的剩余额度和重置时间。](assets/hero.png)
 
-图中是示例数据。蓝色上行看 **Codex**，橙色下行看 **Claude Team**。底部倒计时对应两行中更早重置的一项，颜色和来源一致。小球显示个人账号的**剩余百分比**，无法据此计算每个对话用了多少 token 或整个团队的账单。
+图中使用示例数据。**蓝色看 Codex，橙色看 Claude**。比如官方显示本轮已用 25%，小球就显示剩余 75%。底部倒计时对应两行主指标中更早重置的一项。数字反映当前账号的额度，不能用来计算单个对话的 token 数或团队账单。
 
 ## 第一次使用
 
-1. **下载并解压。** 需要 Windows x64 和 .NET Framework 4.8。下载文件名带 `windows-x64` 的 ZIP，完整解压到打算保留的文件夹。程序未做代码签名，建议先核对[下载来源和 SHA-256](docs/USAGE.md)。
-2. **双击 `AgentQuota.exe`。** 便携运行无需管理员权限，也不用运行安装脚本。首次运行会联网。你只用其中一个客户端也可以，另一个来源会显示等待同步或不可用。
-3. **接入自己的账号。** 按下面的说明登录对应的官方客户端。无需在小球里输入密码、API Key 或 Cookie。
-4. **左键看详情，右键改设置。** 拖动可以移位。右键可选「开机自启」或「移回主屏」。新安装默认不自启。已运行时再次双击程序会唤出面板。
+1. **下载、解压、双击 `AgentQuota.exe`。** 需要 Windows x64 和 .NET Framework 4.8。完整解压到固定目录即可运行，无需管理员权限和安装脚本。程序未做代码签名，建议先[核对下载文件](docs/USAGE.md)。首次启动会联网。
+2. **连接 Codex。** 用 `codex login status` 检查[官方 Codex CLI](https://learn.chatgpt.com/docs/developer-commands?surface=cli)。未登录时运行 `codex login`，选择与桌面端一致的 ChatGPT 账号和工作区，回到面板点刷新。仅有 API Key 时可能没有订阅额度。
+3. **连接 Claude。** 在受支持的 Windows 打包版 Claude Desktop 中切换到目标工作区，打开 **Settings → Usage**。页面加载后停留约 12 秒。程序从用量页识别套餐，默认无需安装 Claude Code。切回聊天后会保留上次读数，倒计时继续走，百分比可能已经变化。
+4. **单击看详情，右键改设置。** 可以打开「开机自启」，或关闭「显示 Claude」只看 Codex。关闭后会暂停小球对 Claude 的读取，重新打开恢复原设置。新安装默认不自启。找不到小球时，再次双击程序可唤出面板。
 
-### 接入 Codex
+从 v7.0.x 升级时，请先退出旧版。移动安装位置前先关闭旧版自启，启动新版后按需重新开启。旧版 Claude 桌面缓存不会导入，请重新打开一次用量页。详见[更新与移除](docs/USAGE.md#更新与移除)。
 
-在终端运行 `codex login status` 检查[官方 Codex CLI](https://learn.chatgpt.com/docs/developer-commands?surface=cli) 的登录状态。未登录时运行 `codex login`，选择与 Codex 桌面端相同的 ChatGPT 订阅账号和工作区，然后回到悬浮球刷新。
+## Claude 支持哪些套餐？
 
-看到「未定位 CLI」时，请确认本机有受支持的原生 `codex.exe` 或 npm 安装布局。非标准路径可用 `AGENTQUOTA_CODEX_EXE` 指向可信的本地程序，详见[安装与排错](docs/USAGE.md)。如果只有 API Key，客户端可能不返回订阅额度。
+程序只显示当前来源实际提供、能够核对的窗口。**有 5 小时额度时优先显示 5h，只有周额度时显示 7d。** 缺少重置时间时不猜时间，缺少有效百分比时不补成 0%。无需手工选择订阅计划。
 
-### 接入 Claude Team
+| 登录或订阅 | 小球会显示什么 |
+| --- | --- |
+| Pro、Max | 识别套餐名，按返回值显示本轮和每周额度。Max 的不同倍率统一标为 Max。 |
+| Ultra | 按实际窗口显示。经验证的 Ultra 账号可能只有周限额，此时主球直接显示 7d。 |
+| Team、提供固定窗口的 Enterprise | 显示当前账号在当前工作区的额度。分模型周限额在有数据时出现在详情里。 |
+| 按量计费的 Enterprise | 如果没有固定额度，提示查看组织用量与支出。不会把费用或预算换算成剩余额度。 |
+| Free | 识别到免费计划时只显示状态。无法从消息条数可靠推算剩余百分比。 |
+| API Key、Console | 只标注命令行认证状态。桌面端仍可独立显示已登录的订阅。 |
 
-**只用 Claude Desktop** 就能读取 Team 用量。打开受支持的 Windows 打包版 Claude Desktop，切换到 Team 工作区，进入 **Settings → Usage**。等页面加载完，停留约 12 秒，再看橙色一行。切回聊天后，小球会保留上次读数和同步时间。倒计时继续走，百分比可能已经过时。
+[Claude 官方用量页说明](https://support.claude.com/en/articles/9797557-usage-limit-best-practices) · [各类限额说明](https://support.claude.com/en/articles/11647753-how-do-usage-and-length-limits-work)
 
-**想关掉 Usage 页面后继续同步**，可以在原生 [Claude Code](https://code.claude.com/docs/en/authentication) 中运行 `claude auth login`，登录与 Desktop 相同的账号和 Team，再右键小球打开「Claude 后台同步」。该选项默认关闭，依赖实验性接口。如果无法核实身份或接口不可用，会退回桌面读数。
+支持范围取决于官方客户端的版本、语言、工作区和返回字段。Team 有此前的实机核对记录，其他套餐使用模拟页面文本和响应做了回归测试，尚未逐一用真实订阅验证。遇到未知格式时，请先在官方用量页或 Claude Code 的 `/usage` 中核对。
 
-> **Claude Code 显示 API Key，为什么桌面端仍然有 Team 额度？** 命令行和桌面客户端可使用不同的认证方式。小球单独标注命令行状态，不会把 API 用量当作 Team 额度。可选后台同步只调整查询子进程的环境，不改你平时的终端配置。
+## 不想一直开着 Claude 用量页？
+
+**方式一 · 打开「Claude 后台同步」**　使用受支持的原生 [Claude Code](https://code.claude.com/docs/en/authentication)，运行 `claude auth login` 登录对应订阅。在有 Desktop 配置时，两端账号和组织必须一致。只有 Claude Code 的电脑也可以在身份可核对时使用。右键悬浮球打开这个开关，通常约 5 分钟更新一次。该功能默认关闭，依赖实验性接口。无法核对身份、签名或返回格式时，不使用该轮后台读数。
+
+**方式二 · 复用个人订阅的 Claude Code 状态行**　使用 Pro、Max 或 Ultra 且愿意配置终端状态行时，可选用包内的 `QuotaLine.exe`。先启动悬浮球，将下列字段合并到 `%USERPROFILE%\.claude\settings.json`，路径换成你的实际位置。建议使用不含空格的路径。已有自定义 `statusLine` 时请先备份，直接替换会改变原有状态行。
+
+```json
+{
+  "statusLine": {
+    "type": "command",
+    "command": "C:/Tools/AgentQuota/QuotaLine.exe"
+  }
+}
+```
+
+重开 Claude Code 并正常使用。收到响应且[官方状态行](https://code.claude.com/docs/en/statusline)提供 `rate_limits` 后，助手程序才会转发可用的百分比和重置时间。无需打开后台同步。小球核对账号和组织，只采纳较新的有效读数。这个程序无需双击，安装脚本也不会替你修改终端配置。
 
 ## 额度和重置时间是怎么拿到的？
 
-| 数据来源 | 读取方法 | 多久更新 |
+| 来源 | 读取方法 | 何时更新 |
 | --- | --- | --- |
-| Codex | 本机 `codex app-server` 通过标准输入输出接收 `account/rateLimits/read` 请求。程序读取服务端返回的 `usedPercent` 和 `resetsAt`。 | 通常每 2 分钟。发现会话文件变化可提前刷新，最短间隔约 30 秒。连续失败会放慢。 |
-| Claude Desktop · 默认 | Windows UI Automation 从已打开的 Team 用量页提取百分比和重置时间。不同账号和组织的快照分开处理。 | 约每 12 秒查看一次页面。页面开着时默认约每 5 分钟尝试一次刷新。离开后只保留上次读数。 |
-| Claude Code · 可选 | 校验本机原生客户端的签名，核对 Desktop 与 CLI 的账号和组织，通过隔离子进程请求 `get_usage`。 | 通常每 5 分钟尝试一次，无需让 Usage 页面常开。 |
+| Codex | 本机 `codex app-server` 通过标准输入输出接收 `account/rateLimits/read` 请求，返回 `usedPercent` 和 `resetsAt`。 | 通常每 2 分钟。发现会话文件变化可以提前，最短间隔约 30 秒。连续失败会放慢。 |
+| Claude Desktop · 默认 | Windows UI Automation 从打开的用量页读取套餐、已用百分比及重置时间。 | 约每 12 秒检查页面。页面开着时默认约每 5 分钟尝试刷新。检查页面并不保证服务器已更新。 |
+| Claude Code · 可选后台 | 验证客户端签名、账号、组织和订阅，通过独立子进程请求 `get_usage`。只调整该进程的 API 环境，保留平时终端配置。 | 通常每 5 分钟，手动刷新也至少间隔 1 分钟。失败后延长间隔。 |
+| Claude Code · 可选状态行 | 过滤 `five_hour` 和 `seven_day` 中的 `used_percentage`、`resets_at`，通过本机共享内存交给小球。 | 随正常使用更新，不会为了刷新而调用模型。 |
 
-**举个例子。** 如果本轮已用 25%，小球显示剩余 75%。重置时间转换到电脑所在时区，倒计时在本机计算。到点后等待新的有效读数，不会自行跳回 100%。Claude 桌面快照约 10 分钟未更新会提示数据较旧。
+时间换算到电脑所在时区。到点后先等新的有效读数，**不会自动跳回 100%**。桌面读数超过约 10 分钟会提示较旧。不同账号、套餐或时刻的窗口不会拼成一份余额。
 
-查询使用客户端的额度或状态请求，不会为了测额度发一条模型对话。客户端仍会联网，服务方的接口、限流和计费规则可能变化。具体账号以官方客户端为准。
+查询使用客户端的额度或状态请求，不会为了测额度发送聊天消息。客户端仍会联网，服务方的接口、限流和计费规则可能变化。具体账号以官方客户端为准。
 
-想核对实现，可以看 [Codex App Server 文档](https://learn.chatgpt.com/docs/app-server)、[请求与刷新](Viewer.cs)、[额度换算](Quota.cs)、[Claude 窗口读取](DesktopPage.cs)、[Team 用量解析](TeamUsage.cs)、[快照与过期处理](DesktopReader.cs) 和 [Claude 后台查询](TeamProbe.cs)。
+[Codex App Server 文档](https://learn.chatgpt.com/docs/app-server) · [请求与刷新](Viewer.cs) · [套餐与换算](Quota.cs) · [桌面窗口定位](DesktopPage.cs) · [用量解析](TeamUsage.cs) · [快照保护](DesktopReader.cs) · [后台查询](TeamProbe.cs) · [状态行](Bridge.cs)
 
 ## 公开重置提醒和个人额度有什么关系？
 
@@ -53,10 +76,10 @@
 
 ## 隐私和联网
 
-- **账号用量**由本机客户端提供。程序检查 Codex 会话文件是否变化，不读对话正文。Claude Desktop 读取设置窗口中的可访问文本和本机工作区信息。即使关闭后台同步，也可能检查 Claude Code 的登录模式。
-- **本机缓存**位于 `%LOCALAPPDATA%\AgentQuota`。偏好、公开消息和最近一次桌面快照在这里保存。Claude 桌面快照使用 Windows 当前用户的数据保护机制。反馈问题时请遮挡账号和真实用量，无需发送令牌、登录文件或完整日志。
+- **账号用量**由本机客户端提供。程序检查 Codex 会话文件是否变化，不读对话正文。Claude Desktop 读取设置窗口的可访问文本和本机工作区信息。即使关闭后台同步，也可能检查 Claude Code 登录状态和本地账号、组织标识。
+- **本机缓存**位于 `%LOCALAPPDATA%\AgentQuota`。偏好、公开消息和最近一次桌面快照在这里保存。Claude 桌面快照使用 Windows 当前用户的数据保护机制。状态行传递的额度只保留在当前会话的共享内存里。反馈问题时请遮挡账号和真实用量，无需发送令牌、登录文件或完整日志。
 - **公开重置提醒默认联网**。公开查询使用固定地址和查询词，不附带你的额度或账号凭据。站点仍会收到 IP 等网络信息。右键关闭「重置提醒」可停用后续公开查询。
-- 若想从第一次启动就关闭公开消息、Claude 后台同步和用量页自动刷新，请在解压目录运行 `.\AgentQuota.exe --passive`。仅对新进程生效，仍会执行 Codex 查询和命令行状态检查。
+- 若想从第一次启动就关闭公开消息、Claude 后台同步和用量页自动刷新，请在解压目录运行 `.\AgentQuota.exe --passive`。仅对新进程生效，仍会执行 Codex 查询和命令行状态检查。自行配置的状态行也可继续运行。
 
 ## 从源码构建
 

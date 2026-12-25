@@ -94,7 +94,7 @@ namespace AgentQuota
     {
         public string Monitor="";
         public double X=1.0,Y=0.12;
-        public bool AutoPage=true,OpenPanel=false,TeamSync=false,NewsEnabled=true;
+        public bool AutoPage=true,OpenPanel=false,TeamSync=false,NewsEnabled=true,ShowClaude=true;
         internal static string PathName
         {
             get{return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"AgentQuota","widget-v4.json");}
@@ -111,6 +111,7 @@ namespace AgentQuota
                     if(x>=0&&x<=1&&y>=0&&y<=1&&screen.Length<=64)
                         return new Preferences{X=x,Y=y,Monitor=screen,AutoPage=!Object.Equals(Data.Get(obj,"refresh"),false),
                             OpenPanel=Object.Equals(Data.Get(obj,"panel"),true),
+                            ShowClaude=!Object.Equals(Data.Get(obj,"showClaude"),false),
                             TeamSync=Object.Equals(Data.Get(obj,"teamSync"),true),
                             NewsEnabled=!obj.ContainsKey("resetNews")||Object.Equals(Data.Get(obj,"resetNews"),true)};
                 }
@@ -127,7 +128,7 @@ namespace AgentQuota
                 Directory.CreateDirectory(folder);
                 if((File.GetAttributes(folder)&FileAttributes.ReparsePoint)!=0)return false;
                 if(File.Exists(path)&&(File.GetAttributes(path)&FileAttributes.ReparsePoint)!=0)return false;
-                var text=new JavaScriptSerializer().Serialize(new {screen=Monitor,x=X,y=Y,refresh=AutoPage,panel=OpenPanel,teamSync=TeamSync,resetNews=NewsEnabled});
+                var text=new JavaScriptSerializer().Serialize(new {screen=Monitor,x=X,y=Y,refresh=AutoPage,panel=OpenPanel,teamSync=TeamSync,resetNews=NewsEnabled,showClaude=ShowClaude});
                 tmp=Path.Combine(folder,"position-"+Guid.NewGuid().ToString("N")+".tmp");
                 File.WriteAllText(tmp,text,new UTF8Encoding(false));
                 if(File.Exists(path))File.Replace(tmp,path,null);else File.Move(tmp,path);

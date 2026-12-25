@@ -97,6 +97,8 @@ namespace AgentQuota
             Assert(Data.ClaudeMode(Data.Parse(@"{""loggedIn"":true,""authMethod"":""console""}"))=="Console","console login distinct from key");
             string team=Data.ClaudeMode(Data.Parse(@"{""loggedIn"":true,""authMethod"":""claude.ai"",""apiProvider"":""firstParty"",""subscriptionType"":""team""}"));
             Assert(team=="Team · 用量待核对","Team login does not promise statusLine limits");
+            string max=Data.ClaudeMode(Data.Parse(@"{""loggedIn"":true,""authMethod"":""claude.ai"",""apiProvider"":""firstParty"",""subscriptionType"":""max""}"));
+            Assert(max=="Max" && Readers.ShowClaude(max,null).Message=="Max · 已登录","personal subscriber sees their plan before any data arrives");
             Assert(Data.ClaudeMode(Data.Parse(@"{""loggedIn"":false}"))=="登录待确认","no sign-in");
             Assert(Data.ClaudeMode(Data.Parse(@"{""loggedIn"":true,""authMethod"":""claude.ai"",""apiProvider"":""firstParty""}"))=="subscription","subscription detected");
             Assert(Data.ClaudeMode(Data.Parse(@"{""loggedIn"":true,""authMethod"":""oauth""}"))!="subscription","unverified login cannot enable subscription");
@@ -123,9 +125,15 @@ namespace AgentQuota
                     Assert(Readers.ShowClaude("API Key",host).Items.Count==0,"API mode hides old subscription values");
                     Assert(Readers.ShowClaude(team,host).Items.Count==0,"Team does not inherit past personal percentages");
                     Assert(Readers.ShowClaude("subscription",host).Items.Count==2,"subscription sees samples");
+                    var shown=Readers.ShowClaude("Max",host);
+                    Assert(shown.Items.Count==2&&shown.Plan=="Max"&&shown.Items[1].Label==TeamUsage.Week,"Max bridge presents an identifiable weekly window");
                     host.Clear();
                     Assert(host.Read()==null,"clear when switching mode");
-                    var helper=new ProcessStartInfo(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"QuotaLine.exe"),"--fixture "+id) {
+                    string program=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"QuotaLine.exe");
+                    var meta=FileVersionInfo.GetVersionInfo(program);
+                    Assert(meta.ProductName=="Agent Quota Status Line" && meta.FileVersion==typeof(Checks).Assembly.GetName().Version.ToString() &&
+                        meta.FileVersion!="0.0.0.0","status line ships with a distinct name and matching release version");
+                    var helper=new ProcessStartInfo(program,"--fixture "+id) {
                         UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true
                     };
                     using(var p=Process.Start(helper))

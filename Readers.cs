@@ -10,6 +10,70 @@ using Obj=System.Collections.Generic.Dictionary<string,object>;
 
 namespace AgentQuota
 {
+    internal sealed class ClaudeLogin
+    {
+        public readonly string Mode;
+        public string Plan="",Scope;
+        public ClaudeLogin(string mode){Mode=mode;}
+        internal static bool HasPlan(string mode)
+        {
+            return ClaudePlan.Personal(mode)||mode=="Team · 用量待核对"||mode=="Enterprise · 用量待核对";
+        }
+        internal static ClaudeLogin From(Obj status,string mode,CliIdentity.Key key)
+        {
+            var result=new ClaudeLogin(mode);
+            if(!HasPlan(mode))return result;
+            result.Plan=ClaudePlan.Name(Data.Get(status,"subscriptionType") as string);
+            if(key!=null && TeamProbe.AcceptLogin(status,new ActiveProfile{Org=key.Org,Scope=key.Scope}))
+                result.Scope=key.Scope;
+            return result;
+        }
+        internal string Target(string desktop,bool noDesktop)
+        {
+            if(!String.IsNullOrEmpty(desktop))return desktop;
+            return noDesktop && !String.IsNullOrEmpty(Scope) && ClaudePlan.Windows(Plan)?"cli/"+Scope:null;
+        }
+        // Select a whole snapshot. Never splice windows from different identities,
+        // different plans or different observation times into one balance.
+        internal Snapshot Choose(Snapshot primary,Snapshot line,string desktop,bool noDesktop,long now)
+        {
+            string target=Target(desktop,noDesktop);
+            bool verified=SameAs(target);
+            bool conflict=primary.Plan!=""&&primary.Plan!=Plan;
+            if(verified && conflict && primary.Source.Contains("上次读数"))primary=ClaudePlan.Empty(Plan);
+            if(verified && ClaudePlan.Personal(Plan) && line!=null && line.Plan==Plan &&
+               (primary.Plan==""||primary.Plan==Plan) && line.Source=="Claude Code 状态行" &&
+               line.Items.Count>0 && !line.Stale(now) && line.Seen<=now+30 &&
+               (primary.Items.Count==0||primary.Failed||primary.Seen<line.Seen) &&
+               line.Items.Any(x=>x.Left.HasValue&&!x.Expired(now)))
+            {
+                var result=new Snapshot{Plan=Plan,Source=line.Source,Seen=line.Seen};
+                foreach(var item in line.Items)
+                    if(item.Label==TeamUsage.Session||item.Label==TeamUsage.Week)
+                        result.Items.Add(new Limit{Label=item.Label,Group=TeamUsage.Group,Left=item.Left,Reset=item.Reset});
+                if(result.Items.Count>0)return result;
+            }
+            if(primary.Items.Count==0 && primary.Plan=="")
+            {
+                if(noDesktop && (Mode=="API Key" || Mode=="Console"))
+                    return Snapshot.Info(Mode,"API 计费不提供订阅额度，可在设置隐藏");
+                if(noDesktop && Mode=="Free")return ClaudePlan.Empty("Free");
+                if(Plan!="" && (noDesktop||verified))
+                {
+                    var hint=Snapshot.Info("等待用量","打开 Usage 或启用 Claude 后台同步");
+                    hint.Plan=Plan;
+                    if(noDesktop)hint.Source="可开启 Claude 后台同步，或运行 /usage";
+                    return hint;
+                }
+            }
+            return primary;
+        }
+        internal bool SameAs(string target)
+        {
+            return !String.IsNullOrEmpty(Scope)&&(target==Scope || target=="cli/"+Scope);
+        }
+    }
+
     internal sealed partial class Readers : IDisposable
     {
         readonly object sync=new object();
@@ -173,7 +237,7 @@ namespace AgentQuota
                 var path=Locate(true);
                 if(path==null) return Snapshot.Info("未定位 CLI","检查 Codex 路径");
                 return Execute(path,"app-server --listen stdio:// -c analytics.enabled=false",p=>{
-                    Write(p,@"{""id"":1,""method"":""initialize"",""params"":{""clientInfo"":{""name"":""agent_quota"",""title"":""Agent Quota"",""version"":""7.0.2""}}}");
+                    Write(p,@"{""id"":1,""method"":""initialize"",""params"":{""clientInfo"":{""name"":""agent_quota"",""title"":""Agent Quota"",""version"":""7.1.0""}}}");
                     Receive(p,1);
                     Write(p,@"{""method"":""initialized"",""params"":{}}");
                     Write(p,@"{""id"":2,""method"":""account/rateLimits/read""}");
@@ -182,26 +246,46 @@ namespace AgentQuota
             }
             catch (Exception) {return Snapshot.Info("额度读取失败","请检查网络或 CLI 登录",true);}
         }
-        public string ReadClaudeMode()
+        public string ReadClaudeMode(){return ReadClaudeLogin().Mode;}
+        public ClaudeLogin ReadClaudeLogin()
         {
             try
             {
                 var path=Locate(false);
-                if(path==null) return "未定位 CLI";
+                if(path==null)return new ClaudeLogin("未定位 CLI");
                 return Execute(path,"auth status --json",p=>{
                     p.StandardInput.Close();
                     var raw=p.StandardOutput.ReadToEnd();
-                    return Data.ClaudeMode(Data.Parse(raw));
+                    if(raw.Length>65536)return new ClaudeLogin("登录状态未知");
+                    var status=Data.Parse(raw);
+                    var mode=Data.ClaudeMode(status);
+                    return ClaudeLogin.From(status,mode,ClaudeLogin.HasPlan(mode)?CliIdentity.Current():null);
                 });
             }
-            catch(Exception) {return "登录状态未知";}
+            catch(Exception){return new ClaudeLogin("登录状态未知");}
         }
         public static Snapshot ShowClaude(string mode,Exchange link)
         {
             if (mode=="API Key" || mode=="Console")
-                return Snapshot.Info(mode,"仅限独立命令行。桌面端用量请在 Team 工作区查看。");
+                return Snapshot.Info(mode,"仅限独立命令行，桌面订阅单独识别。");
             if (mode=="Team · 用量待核对" || mode=="Enterprise · 用量待核对")
                 return Snapshot.Info(mode,"命令行的组织用量请在对应工作区或 /usage 核对");
+            if (mode=="Free")return ClaudePlan.Empty(mode);
+            if (ClaudePlan.Personal(mode))
+            {
+                try
+                {
+                    var sample=link==null?null:link.Read();
+                    if(sample!=null)
+                    {
+                        sample.Plan=mode;
+                        foreach(var v in sample.Items)if(v.Label=="7 天")v.Label=TeamUsage.Week;
+                        return sample;
+                    }
+                }
+                catch(Exception){}
+                return Snapshot.Info(mode+" · 已登录","可查看 /usage 或接入状态行");
+            }
             if (mode!="subscription")
                 return Snapshot.Info(mode,"未确认命令行登录。桌面端请查看对应工作区。");
             if (link==null) return Snapshot.Info("快照通道不可用","用 /usage 核对");

@@ -27,39 +27,43 @@ summary{cursor:pointer;font-weight:600;color:var(--sea)}details{margin-top:15px}
 @media print{body,html{background:white;font-size:10.5pt}header{background:white;color:var(--ink);padding-block:10px}header p,header .brand small{color:var(--mute)}section{padding-block:10px}a{color:var(--ink)}h1{font-size:24pt}h2,h3{break-after:avoid}li,.tip,.warn{break-inside:avoid}}
 </style></head>
 <body>
-<header><div class="brand"><span class="logo" aria-hidden="true"></span>AgentQuota<small>v7.0.2 / Windows x64</small></div>
+<header><div class="brand"><span class="logo" aria-hidden="true"></span>AgentQuota<small>v7.1.0 / Windows x64</small></div>
 <h1>第一次看 Codex 和 Claude 额度</h1>
-<p>主数字是剩余百分比。蓝色看 Codex，橙色看 Claude Team，底部显示两者中更早的重置倒计时。</p></header>
+<p>主数字是剩余百分比。蓝色看 Codex，橙色看 Claude，底部显示两者中更早的重置倒计时。</p></header>
 <main>
 <section><h2>先打开悬浮球</h2>
 <ol><li>准备 Windows x64 和 .NET Framework 4.8。核对文件来源及 SHA-256。程序未签名，建议先核对源码及下载渠道。</li>
 <li>将整个便携包解压到保留使用的文件夹，双击 <code>AgentQuota.exe</code>。便携运行无需安装脚本或管理员权限。</li>
-<li>单击小球看详情，拖动移位，右键进入设置。再次双击程序可展开已运行的面板。需要登录后自动显示，可开启「开机自启」。</li></ol>
+<li>单击小球看详情，拖动移位，右键进入设置。再次双击程序可展开已运行的面板。需要登录后自动显示，可开启「开机自启」。右键关闭「显示 Claude」可暂停 Claude 读取，只看 Codex。</li></ol>
+<p><strong>升级旧版</strong>　移动程序前请关闭原来的自启，点叉号退出旧版。解压新版到固定目录，重新打开一次 Claude 用量页，按需开启自启。新版本会沿用偏好，旧版 Team 快照不会导入。</p>
 <p class="tip"><strong>首次启动会联网。</strong> 默认会查询本机客户端，也会抓取公开的重置消息。仅需账号额度时，可在设置中关闭「重置提醒」。想首次启动就暂停公开消息，见下方「怎样减少联网」。</p></section>
 <section><h2>让两行数字显示出来</h2>
 <div class="platforms"><div class="codex"><h3>Codex</h3>
 <p>在本机使用支持额度查询的 Codex CLI。用 <code>codex login status</code> 检查登录模式。未登录时可用 <code>codex login</code>，按官方提示登录你使用的 ChatGPT 账号。</p>
 <p>回到面板点刷新。登录了不同账号时，显示 CLI 读到的额度。仅有 API Key 的环境可能没有订阅窗口。</p>
 <p class="note">一般约 2 分钟更新一次。发现会话文件变化时可提前刷新，间隔至少约 30 秒。倒计时在本机计算。</p></div>
-<div class="claude"><h3>Claude Team</h3>
-<p>在受支持的 Windows 打包版 Claude Desktop 里选择 Team，进入 <strong>Settings → Usage</strong>。等官方页面加载后停留十几秒，再看橙色一行。</p>
+<div class="claude"><h3>Claude</h3>
+<p>在受支持的 Windows 打包版 Claude Desktop 里选择目标工作区，进入 <strong>Settings → Usage</strong>。等官方页面加载后停留十几秒，再看橙色一行。</p>
 <p>切回聊天，默认保留上次读数。数字可能已过时，倒计时仍会走。要更新可重新打开用量页并刷新。</p>
-<p class="note">桌面模式无需安装 Claude Code。这一版只针对 Team 用量页。CLI 显示 API Key 不代表桌面端没有订阅。</p></div></div>
-<p class="warn"><strong>不想常开 Usage 页？</strong> 在原生 Claude Code 中用 <code>claude auth login</code> 登录与 Desktop 相同的账号和 Team，右键开启「Claude 后台同步」。默认关闭。程序正常约每 5 分钟尝试一次。无法核对身份、签名或协议时回到桌面来源。</p>
+<p class="note">桌面模式无需安装 Claude Code。套餐从用量页自动识别。CLI 显示 API Key 不代表桌面端没有订阅。</p></div></div>
+<h3>哪些套餐有读数？</h3>
+<ul><li>Pro、Max、Ultra、Team 和有固定额度的 Enterprise 按实际窗口显示。优先显示 5 小时，只有周额度时显示 7d。已验证的 Ultra 账号可没有 5 小时窗口。</li><li>Free、API Key 和 Console 只提示状态。Enterprise 如果只提供按量消费，请查看组织支出。没有读数不等于剩余 0%。</li><li>其他套餐用模拟响应做过回归，真实订阅核对限于此前的 Team 场景。请以官方用量页为准。</li></ul>
+<p class="warn"><strong>不想常开 Usage 页？</strong> 在原生 Claude Code 中用 <code>claude auth login</code> 登录与 Desktop 相同的账号及工作区，右键开启「Claude 后台同步」。默认关闭。程序正常约每 5 分钟尝试一次。仅使用 Claude Code 且身份可核实时也可使用。无法核对身份、签名或协议时不采纳该轮数据。</p>
+<details><summary>可选的 QuotaLine.exe 有什么用？</summary><p>使用 Pro、Max、Ultra 时，可将包内的 <code>QuotaLine.exe</code> 手动配置为 Claude Code 的状态行命令。正常使用中收到响应后，若状态行提供额度且账号一致，就能同步有效数据，无需打开后台同步。请先备份已有状态行配置。<a href="https://github.com/Zeno01Lab/AgentQuota/blob/v7.1.0/README.md">查看完整配置示例</a></p></details>
 </section>
 <section><h2>它怎样得到数字</h2>
 <p><strong>Codex</strong>　通过本机 Codex 的 App Server 请求 <code>account/rateLimits/read</code>，读取已用百分比和重置时间。举例来说，已用 25% 时球上会显示剩余 75%。</p>
-<p><strong>Claude</strong>　默认通过 Windows 辅助功能读取设置页中的用量文字，提取已用百分比和重置时间。打开后台同步后，程序通过 Claude Code 的实验性 <code>get_usage</code> 控制请求读取 Team 用量。</p>
+<p><strong>Claude</strong>　默认通过 Windows 辅助功能读取设置页中的用量文字，提取已用百分比和重置时间。打开后台同步后，程序通过 Claude Code 的实验性 <code>get_usage</code> 控制请求读取订阅用量。</p>
 <p><strong>重置预测</strong>　公开消息与个人额度分开处理。Tibo 线索结合少量历史记录估算时间，明确标「未确认」。倒计时归零后会等待新读数，预测不会改写个人额度。</p>
 </section>
 <section><h2>谁能看到什么</h2>
 <ul><li>使用你自己电脑上已登录的客户端。无需在小球里输入密码、Cookie 或 API Key，也无需把登录文件发给开发者。程序没有用聊天消息测试额度的步骤。</li>
-<li>程序会检查 Codex 会话文件是否变化、Claude 工作区配置与 CLI 登录状态。用量页只处理设置窗口中的相关文本。核对账号和 Team 时会使用账号与组织标识。</li>
+<li>程序会检查 Codex 会话文件是否变化、Claude 工作区配置与 CLI 登录状态。用量页只处理设置窗口中的相关文本。核对工作区时会用到账号和组织标识。可选状态行只向本机共享内存传递过滤后的额度与时间。</li>
 <li>偏好和公开消息缓存在 <code>%LOCALAPPDATA%\AgentQuota</code>。Claude 桌面快照由 Windows 按当前用户保护，并绑定账号与工作区。CLI 客户端有自己的认证与网络行为。</li>
 <li>公开消息请求使用固定网址或关键词。没有附加个人额度、登录令牌或聊天内容。来源站点仍可看到访问 IP、请求时间等常规信息。点击外链会打开默认浏览器。</li></ul>
 <h3>怎样减少联网</h3>
 <p>启动前可在解压目录打开 PowerShell，执行 <code>.\AgentQuota.exe --passive</code>。该次新进程初始关闭公开重置消息、Claude 后台同步和用量页自动刷新，仍会查询 Codex 和检查 CLI 登录状态。已有实例请先退出。常规启动按设置中的开关运行。</p>
 <details><summary>显示短横线、旧值或待确认时怎么办？</summary>
-<p>Codex 提示未定位 CLI 时，核对安装位置，必要时将 <code>AGENTQUOTA_CODEX_EXE</code> 设为可信的本机 <code>codex.exe</code> 绝对路径后重启。Claude 请核对桌面版本、Team 和用量页。缺少兼容客户端、不支持的登录方式、网络故障或接口变动都可能导致无读数。请以官方页面为准。</p></details>
-<p class="note">独立第三方工具。以下链接只在点击时打开。<a href="https://learn.chatgpt.com/docs/app-server">Codex 接口</a> · <a href="https://support.claude.com/en/articles/9266767-what-is-the-team-plan">Claude Team</a> · <a href="https://code.claude.com/docs/en/authentication">Claude Code 登录</a> · <a href="https://codex-reset.com/">Data: codex-reset.com</a></p>
+<p>Codex 提示未定位 CLI 时，核对安装位置，必要时将 <code>AGENTQUOTA_CODEX_EXE</code> 设为可信的本机 <code>codex.exe</code> 绝对路径后重启。Claude 请核对桌面版本、目标工作区和用量页。缺少兼容客户端、不支持的登录方式、网络故障或接口变动都可能导致无读数。请以官方页面为准。</p></details>
+<p class="note">独立第三方工具。以下链接只在点击时打开。<a href="https://learn.chatgpt.com/docs/app-server">Codex 接口</a> · <a href="https://support.claude.com/en/articles/9797557-usage-limit-best-practices">Claude 用量</a> · <a href="https://code.claude.com/docs/en/authentication">Claude Code 登录</a> · <a href="https://codex-reset.com/">Data: codex-reset.com</a></p>
 </section></main></body></html>

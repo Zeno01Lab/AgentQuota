@@ -19,7 +19,7 @@ namespace AgentQuota
         public Surface View=Surface.Orb;
         public LoginState Startup=LoginState.Off;
         public bool OpenPanel,AutoPage=true,Busy,PageRefreshFailed;
-        public bool TeamSync,SyncBusy;
+        public bool TeamSync,SyncBusy,ShowClaude=true;
         public string SyncError="";
         public long NextTeam;
         public long Clock=Data.Now();
@@ -65,6 +65,7 @@ namespace AgentQuota
         internal static string Kind(Snapshot s)
         {
             if(s.Source==TeamProbe.Source)return "后台";
+            if(s.Source=="Claude Code 状态行")return "状态行";
             if(s.Source.Contains("上次读数"))return "上次";
             if(s.Source.Contains("用量页"))return "用量页";
             return "";
@@ -73,7 +74,7 @@ namespace AgentQuota
         {
             var main=s.Items.Where(v=>code?v.Group=="Codex":v.Group==TeamUsage.Group).ToList();
             if(main.Count==0)return code?s.Items.FirstOrDefault():null;
-            return main.FirstOrDefault(v=>v.Label==TeamUsage.Session)??main[0];
+            return main.FirstOrDefault(v=>v.Label==TeamUsage.Session)??(code?main[0]:main.FirstOrDefault(v=>v.Label==TeamUsage.Week));
         }
         internal static string RowName(Limit v)
         {
@@ -88,8 +89,9 @@ namespace AgentQuota
         internal string StateOf(Snapshot s)
         {
             if(s.Items.Count==0)return s.Message;
+            if(s.Source.Contains("更新时间未知"))return "更新时间未知";
             string which=Kind(s);
-            string f=which=="上次"?"上次 ":s.Failed?"查询失败 ":which=="用量页"?"用量页 ":which=="后台"?"后台同步  ":"";
+            string f=which=="上次"?"上次 ":s.Failed?"查询失败 ":which=="用量页"?"用量页 ":which=="后台"?"后台同步  ":which=="状态行"?"状态行  ":"";
             if(s.Stale(Clock))f=which=="上次"?"上次同步  ":s.Failed?"读取失败  ":"旧值  ";
             return f+Age(Clock-s.Seen);
         }
@@ -102,7 +104,8 @@ namespace AgentQuota
         internal void LayoutMeter()
         {
             Width=View==Surface.Orb?OrbSize:PanelSize;
-            Height=View==Surface.Orb?OrbSize:View==Surface.Settings?432:View==Surface.News?438:CliTop+(Claude.Items.Count==0?45:HeightOf(Claude)+7);
+            Height=View==Surface.Orb?OrbSize:View==Surface.Settings?492:View==Surface.News?438:
+                !ShowClaude?TeamTop+13:CliTop+(Claude.Items.Count==0||Kind(Desktop)=="状态行"?45:HeightOf(Claude)+7);
             if(!String.IsNullOrEmpty(hover))ToolTip=Hint(hover);
             InvalidateVisual();
         }
@@ -133,12 +136,13 @@ namespace AgentQuota
                 if(p.Y>=182&&p.Y<242)return "auto";
                 if(p.Y>=242&&p.Y<302)return "openPanel";
                 if(p.Y>=302&&p.Y<362)return "resetNews";
-                if(p.Y>=370&&p.Y<=419)return p.X<180?"home":"back";
+                if(p.Y>=362&&p.Y<422)return "showClaude";
+                if(p.Y>=430&&p.Y<=479)return p.X<180?"home":"back";
                 return "";
             }
             if(HasForecast&&p.Y>=63&&p.Y<84&&p.X>=206&&p.X<=334)return "credit";
             if(HasForecast&&p.Y>=58&&p.Y<CodeTop&&p.X>=17&&p.X<=343)return "forecast";
-            if(p.Y>=CodeTop&&p.Y<CliTop)return p.Y<TeamTop?"code":"team";
+            if(p.Y>=CodeTop&&p.Y<(ShowClaude?CliTop:TeamTop))return p.Y<TeamTop?"code":"team";
             return "";
         }
         internal string Hint(string action)
@@ -156,18 +160,19 @@ namespace AgentQuota
                 case "credit":return "数据来源 · 点击在浏览器打开 codex-reset.com";
                 case "prev":return "上一页";
                 case "next":return "下一页";
-                case "orb":return (HasForecast?News.Forecast.Tip(Clock)+"\n\n":"")+(News.Unread?"有新的重置消息，点亮点查看\n":"")+"剩余额度\n"+Short(Code,true)+"\n"+Short(Desktop,false)+"\n底部显示两行中更早的重置倒计时。\n单击展开，拖动移位，右键设置";
+                case "orb":return (HasForecast?News.Forecast.Tip(Clock)+"\n\n":"")+(News.Unread?"有新的重置消息，点亮点查看\n":"")+"剩余额度\n"+Short(Code,true)+(ShowClaude?"\n"+Short(Desktop,false)+"\n底部显示两行中更早的重置倒计时。":"")+"\n单击展开，拖动移位，右键设置";
                 case "refresh":return "重新读取用量。Codex 每 30 秒最多查询一次。"+
-                    (TeamSync?"\nClaude Team 每分钟最多查询一次。":"");
+                    (TeamSync&&ShowClaude?"\nClaude 每分钟最多查询一次。":"");
                 case "settings":return "设置";
                 case "collapse":return "收起为悬浮球";
                 case "move":return "拖动窗口，单击收起";
                 case "exit":return "退出本次运行";
                 case "startup":return "登录 Windows 后自动打开悬浮球";
-                case "teamSync":return "通过官方 Claude Code 读取同账号、同一 Team 的额度。\n"+
-                    "无需打开 Usage 页。只在开启时查询，关闭后返回桌面读数。\n"+
+                case "teamSync":return "通过官方 Claude Code 读取订阅额度，自动识别套餐。\n"+
+                    "有桌面账号时须匹配同一工作区。没装 Desktop 可单用 CLI。\n"+
                     "不会发送模型消息或更改 API 配置。"+SyncDetails();
-                case "auto":return "只在 Claude Desktop 的 Team 用量页中尝试刷新";
+                case "showClaude":return "关闭后仅显示 Codex，暂停 Claude 账号和桌面读取。公开消息由「重置提醒」单独控制。";
+                case "auto":return "仅在受支持的 Claude Desktop 订阅用量页尝试刷新";
                 case "openPanel":return "切换下次启动时的显示形式";
                 case "home":return "移回主屏右上角";
                 case "back":return "返回额度面板";
@@ -180,8 +185,8 @@ namespace AgentQuota
         string SyncDetails()
         {
             if(!TeamSync)return "";
-            if(SyncBusy)return "\n正在查询同一 Team 的用量…";
-            string detail=SyncError!=""?"\n"+SyncError+"，当前仅显示桌面来源。":"\n已开启后台同步，每 5 分钟查询一次。";
+            if(SyncBusy)return "\n正在查询当前订阅用量…";
+            string detail=SyncError!=""?"\n"+SyncError+"，回到可用的桌面来源或状态行。":"\n已开启后台同步，每 5 分钟查询一次。";
             if(NextTeam>Clock)detail+=" 下次约在 "+DateTimeOffset.FromUnixTimeSeconds(NextTeam).ToLocalTime().ToString("HH:mm:ss")+"。";
             return detail;
         }
@@ -192,7 +197,7 @@ namespace AgentQuota
         string Short(Snapshot s,bool code)
         {
             var v=Primary(s,code);
-            return (code?"Codex":"Claude")+(v!=null?"   "+RowName(v)+"   "+v.Remaining(Clock)+"   "+v.Countdown(Clock):"")+"   "+StateOf(s);
+            return (code?"Codex":"Claude"+(s.Plan==""?"":" "+s.Plan))+(v!=null?"   "+RowName(v)+"   "+v.Remaining(Clock)+"   "+v.Countdown(Clock):"")+"   "+StateOf(s);
         }
         void Begin(object sender,MouseButtonEventArgs e)
         {
@@ -265,6 +270,16 @@ namespace AgentQuota
                 if(ratio>0)A.Arc(d,A.P(color,3.3),66,66,r,start,span*ratio);
                 if(ratio>0&&!s.Stale(Clock))d.DrawEllipse(A.B("#FFF4DC"),null,A.Polar(66,66,r,start+span*ratio),1.75,1.75);
             }
+            if(blue&&!ShowClaude)
+            {
+                A.Mark(d,true,45,42,6.2,color);
+                A.Label(d,"Codex",72,42,11.5,A.Ink,1,true);
+                string one=valid?l.Remaining(Clock):"—";
+                A.Label(d,one,66,64,one.Length>3?21:26,valid?A.Ink:A.Soft,1,true,79,true);
+                string period=l==null?"剩余":l.Label+"剩余";
+                A.Label(d,s.Stale(Clock)?"上次读数":period,66,82,10.6,A.Soft,1,false,69);
+                return;
+            }
             double y=blue?53.2:79;
             A.Mark(d,blue,39.5,y,6.15,color);
             string val=valid?l.Remaining(Clock):"—";
@@ -285,9 +300,13 @@ namespace AgentQuota
             d.DrawEllipse(A.B("#071420"),A.P("#526E83",.65),c,58.4,58.4);
             d.DrawEllipse(lens,A.P("#2C4C5F",.9),c,43.5,43.5);
             A.Arc(d,A.P("#534DD9FF",.85),66,66,43.4,203,127);
-            A.Rule(d,A.Line,32,66,100,66,.8);
-            A.Label(d,"剩余",66,34.1,10.6,A.Soft,1);
-            Ring(d,Code,true);Ring(d,Desktop,false);
+            if(ShowClaude)
+            {
+                A.Rule(d,A.Line,32,66,100,66,.8);
+                A.Label(d,"剩余",66,34.1,10.6,A.Soft,1);
+                Ring(d,Desktop,false);
+            }
+            Ring(d,Code,true);
             bool on=hover=="orb";
             DrawNext(d);
             string chevron=on?A.Code:"#AACCDD";
@@ -306,7 +325,7 @@ namespace AgentQuota
         }
         void DrawNext(DrawingContext d)
         {
-            var a=Primary(Code,true);var b=Primary(Desktop,false);
+            var a=Primary(Code,true);var b=ShowClaude?Primary(Desktop,false):null;
             long ca=a==null||!a.Reset.HasValue||a.Expired(Clock)?long.MaxValue:a.Reset.Value;
             long cb=b==null||!b.Reset.HasValue||b.Expired(Clock)?long.MaxValue:b.Reset.Value;
             long first=Math.Min(ca,cb);
@@ -349,20 +368,23 @@ namespace AgentQuota
             A.Label(d,code?"Codex":which==1?"Claude":"Claude Code CLI",49,center-.4,15,A.Ink,0,true);
             if(which==1)
             {
-                bool known=s.Items.Any(v=>v.Group==TeamUsage.Group);
-                A.Label(d,known?"Team":TeamSync?"待核对":"桌面端",106,center+1,11.5,col,0,true);
+                string plan=s.Plan!=""?s.Plan:TeamSync?"待核对":"桌面端";
+                A.Label(d,plan,106,center+1,11.5,col,0,true,69);
             }
             bool old=s.Stale(Clock);
             string state=s.Items.Count>5?"另有 "+(s.Items.Count-5)+" 个窗口":StateOf(s);
             bool failedPage=which==1&&PageRefreshFailed&&Kind(s)=="用量页";
             bool failedSync=which==1&&TeamSync&&SyncError!=""&&!SyncBusy;
             if(failedPage)state="请在用量页点刷新";
-            if(failedSync)state=s.Items.Count>0?"桌面读数 · "+Age(Clock-s.Seen):SyncError;
-            if(which==1&&SyncBusy)state="正在查询 Team…";
-            A.Label(d,state,335,center,11.5,(old||s.Failed||failedPage||failedSync)?A.Warn:A.Soft,2,false,172);
+            if(failedSync)state=s.Items.Count>0?(Kind(s)=="状态行"?"状态行 · ":"桌面读数 · ")+Age(Clock-s.Seen):SyncError;
+            if(which==1&&SyncBusy)state="正在查询额度…";
+            if(which==1&&s.Plan=="Free")state="无可核验的订阅额度";
+            A.Label(d,state,335,center,11.5,(old||s.Failed||failedPage||failedSync)?A.Warn:A.Soft,2,false,which==1?154:172);
             if(s.Items.Count==0)
             {
-                string cue=SyncBusy?"正在通过 Claude Code 读取订阅额度":failedSync?"请核对 Claude Code 和桌面所属 Team":"打开 Claude 桌面端 Settings → Usage 同步";
+                string cue=SyncBusy?"正在通过 Claude Code 读取订阅额度":
+                    s.Plan!=""||s.Message=="API Key"||s.Message=="Console"?s.Source:
+                    failedSync?"请核对登录账号、工作区及用量页":"打开 Claude 桌面端 Settings → Usage 同步";
                 A.Label(d,which==1?cue:s.Source,25,y+57,12,A.Soft,0,false,280);
                 A.Label(d,"—",335,y+57,17,A.Muted,2);
             }
@@ -393,20 +415,21 @@ namespace AgentQuota
                 Startup==LoginState.Off?"登录时不自动启动":Startup==LoginState.Blocked?"已在 Windows 启动应用中禁用":
                 Startup==LoginState.Conflict?"同名快捷方式指向其他程序，未改动":"无法访问启动文件夹";
             Toggle(d,"startup",91,"开机自启",start,on,Startup==LoginState.On||Startup==LoginState.Off);
-            string syncText=!TeamSync?"Claude Code 每 5 分钟读取，无需开页面":
-                SyncBusy?"正在核对账号并查询 Team 额度…":
-                SyncError!=""?SyncError+" · 已回到桌面来源":
+            string syncText=!ShowClaude?"Claude 已隐藏，暂停查询":!TeamSync?"开启后约每 5 分钟查询，无需打开用量页":
+                SyncBusy?"正在核对账号和套餐…":
+                SyncError!=""?SyncError+" · 请查看用量页":
                 NextTeam>Clock?"每 5 分钟查询 · 下次约 "+DateTimeOffset.FromUnixTimeSeconds(NextTeam).ToLocalTime().ToString("HH:mm"):
-                "通过 Claude Code 查询同一 Team 的额度";
+                "通过 Claude Code 查询订阅额度";
             Toggle(d,"teamSync",151,"Claude 后台同步",syncText,TeamSync,SyncError==""||SyncBusy);
-            Toggle(d,"auto",211,"刷新 Claude 用量页","仅在桌面用量页打开时，每 5 分钟尝试刷新",AutoPage);
+            Toggle(d,"auto",211,"刷新 Claude 用量页",ShowClaude?"仅在桌面用量页打开时，每 5 分钟尝试刷新":"Claude 已隐藏，暂停刷新",AutoPage);
             Toggle(d,"openPanel",271,"启动时展开",OpenPanel?"下次直接显示详细额度":"下次以悬浮球显示",OpenPanel);
             Toggle(d,"resetNews",331,"重置提醒",News.Enabled?"含 Tibo 时间预测 · 未确认线索提醒一次":"关闭联网检查及弹窗，已读记录保留",News.Enabled);
-            A.Rule(d,A.Line,25,364,335,364);
-            A.Box(d,hover=="home"?"#234258":"#172F43",23,376,150,34,10);
-            A.Box(d,hover=="back"?"#225568":"#174152",185,376,151,34,10);
-            A.Label(d,"移回主屏",98,393,12.5,A.Soft,1,true);
-            A.Label(d,"返回额度面板",260,393,12.5,A.Code,1,true);
+            Toggle(d,"showClaude",391,"显示 Claude",ShowClaude?"自动识别套餐，关闭后仅显示 Codex":"已暂停读取，开启后恢复原设置",ShowClaude);
+            A.Rule(d,A.Line,25,424,335,424);
+            A.Box(d,hover=="home"?"#234258":"#172F43",23,436,150,34,10);
+            A.Box(d,hover=="back"?"#225568":"#174152",185,436,151,34,10);
+            A.Label(d,"移回主屏",98,453,12.5,A.Soft,1,true);
+            A.Label(d,"返回额度面板",260,453,12.5,A.Code,1,true);
         }
         internal void PaintPanel(DrawingContext d)
         {
@@ -440,16 +463,20 @@ namespace AgentQuota
             else
             {
                 if(HasForecast)PaintStrip(d,News.Forecast);
-                Section(d,Code,0,CodeTop);A.Rule(d,A.Line,25,TeamTop,335,TeamTop);
+                Section(d,Code,0,CodeTop);
+                if(ShowClaude)
+                {
+                A.Rule(d,A.Line,25,TeamTop,335,TeamTop);
                 Section(d,Desktop,1,TeamTop);A.Rule(d,A.Line,25,CliTop,335,CliTop);
-                if(Claude.Items.Count==0)
+                if(Claude.Items.Count==0||Kind(Desktop)=="状态行")
                 {
                     A.Label(d,"Claude Code CLI",25,CliTop+18,12,A.Soft,0,true);
-                    string name=Claude.Message=="API Key"?"API Key  ·  仅命令行":
-                        Claude.Message=="Team · 用量待核对"&&Kind(Desktop)=="后台"?"Team  ·  已同步":Claude.Message;
+                    string name=Kind(Desktop)=="状态行"?Desktop.Plan+" · 状态行已连接":Claude.Message=="API Key"?"API Key  ·  仅命令行":
+                        Kind(Desktop)=="后台"&&Desktop.Plan!=""?Desktop.Plan+" · 已同步":Claude.Message;
                     A.Label(d,name,335,CliTop+18,11.8,A.Soft,2,false,193);
                 }
                 else Section(d,Claude,2,CliTop);
+                }
             }
             if(!String.IsNullOrEmpty(Notice))
             {

@@ -11,7 +11,7 @@ namespace AgentQuota
     internal static class TeamUsage
     {
         internal const string Session="5 小时", Week="全模型周", Fable="Fable 周", Sonnet="Sonnet 周", Opus="Opus 周";
-        internal const string Group="桌面 Team";
+        internal const string Group="Claude 订阅";
         internal const string History="桌面历史";
         internal static readonly string[] Labels={Session,Week,Fable,Sonnet,Opus};
         static readonly string[] Days={"sun","mon","tue","wed","thu","fri","sat"};
@@ -104,20 +104,34 @@ namespace AgentQuota
             if(In(name,"Opus","Opus only"))return Opus;
             return null;
         }
+        static readonly Regex Title=new Regex(@"^(?:(?:your|plan) usage limits|你的使用限额|你的用量限额|使用量上限|计划用量限额|方案用量限制)(?:\s*[:：·]\s*|\s+|(?=[A-Z]))(?<plan>[^\r\n]{1,36})$",I);
+        internal static bool BareTitle(string s)
+        {
+            return In(s,"Your usage limits","Plan usage limits","你的使用限额","你的用量限额","使用量上限","计划用量限额","方案用量限制");
+        }
+        internal static bool IsTitle(string s){return !String.IsNullOrWhiteSpace(s)&&(BareTitle(s)||Title.IsMatch(s));}
+        internal static string PlanOf(System.Collections.Generic.IList<string> lines)
+        {
+            if(lines==null || lines.Count<1 || String.IsNullOrEmpty(lines[0]))return "";
+            if(BareTitle(lines[0]))return lines.Count>=2?ClaudePlan.Name(lines[1]):"";
+            var head=Title.Match(lines[0]);
+            return head.Success?ClaudePlan.Name(head.Groups["plan"].Value):"";
+        }
         internal static Snapshot Parse(string[] lines,long now,TimeZoneInfo zone)
         {
             if(lines==null || lines.Length<3 || lines.Length>64)return null;
-            if(!Regex.IsMatch(lines[0],@"^(?:(?:your|plan) usage limits|你的使用限额|你的用量限额|使用量上限)\s*Team$",I) &&
-                !(In(lines[0],"Your usage limits","Plan usage limits","你的使用限额","你的用量限额","使用量上限")&&In(lines[1],"Team")))return null;
+            var plan=PlanOf(lines);
+            if(!ClaudePlan.Windows(plan))return null;
             var stamp=lines.LastOrDefault(x=>Age.IsMatch(x));
             long? age=PageAge(stamp??"");
             long seen=now-(age??0);
-            var page=new Snapshot{Seen=seen,Source=age.HasValue?"Claude 桌面 · 用量页":"桌面用量页 · 更新时间未知",Failed=!age.HasValue};
+            var page=new Snapshot{Plan=plan,Seen=seen,Source=age.HasValue?"Claude 桌面 · 用量页":"桌面用量页 · 更新时间未知",Failed=!age.HasValue};
             string bucket=null, reset=null;
             bool weekly=false;
-            foreach(string line in lines.Skip(1))
+            foreach(string line in lines.Skip(BareTitle(lines[0])?2:1))
             {
-                if(In(line,"Usage we’re covering for you","Usage we're covering for you","Extra usage","Usage credits","Limit resets") || Age.IsMatch(line))break;
+                if(IsTitle(line)||ClaudePlan.Name(line)!="")return null;
+                if(In(line,"Usage we’re covering for you","Usage we're covering for you","Extra usage","Usage credits","Limit resets","Spend limit","Spending limits","额外用量","用量积分","支出上限") || Age.IsMatch(line))break;
                 if(In(line,"Weekly limits","每周限额","每周限制")){weekly=true;bucket=null;reset=null;continue;}
                 var id=Bucket(line,weekly);
                 if(id!=null){bucket=id;reset=null;continue;}

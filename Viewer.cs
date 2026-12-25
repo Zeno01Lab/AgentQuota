@@ -12,8 +12,6 @@ using Forms=System.Windows.Forms;
 
 [assembly: AssemblyTitle("Agent Quota")]
 [assembly: AssemblyProduct("Agent Quota")]
-[assembly: AssemblyVersion("7.0.2.0")]
-[assembly: AssemblyFileVersion("7.0.2.0")]
 
 namespace AgentQuota
 {
@@ -50,7 +48,12 @@ namespace AgentQuota
         long changed,nextDesktop,lastAttempt,next,hintUntil;
         int failures;
         bool pagePending,started,closed,pendingLayout;
-        string cliMode="";
+        ClaudeLogin cli=new ClaudeLogin("正在检查");
+        bool cliOnly;
+        int displayGeneration;
+        long lastLine;
+        string lineScope;
+        bool cliPending;
         Point grip;
         Surface previous=Surface.Panel;
         internal bool PagePending{get{return pagePending;}}
@@ -94,6 +97,7 @@ namespace AgentQuota
             Background=null;
             Content=meter;meter.AutoPage=!passive&&prefs.AutoPage;meter.OpenPanel=prefs.OpenPanel;meter.TeamSync=!passive&&prefs.TeamSync;
             meter.News=new ResetDesk(useProfile?ResetDesk.DefaultFile:null,useProfile&&!passive&&prefs.NewsEnabled,Data.Now());
+            meter.ShowClaude=prefs.ShowClaude;
             meter.Command=Command;
             meter.View=prefs.OpenPanel?Surface.Panel:Surface.Orb;
             meter.StartDrag=p=>{grip=new Point(p.X/meter.Width,p.Y/meter.Height);};
@@ -207,16 +211,28 @@ namespace AgentQuota
                 case "orb":case "back":SetView(Surface.Panel);return;
                 case "collapse":case "move":SetView(Surface.Orb);return;
                 case "settings":SetView(meter.View==Surface.Settings?previous:Surface.Settings);return;
+                case "showClaude":
+                    if(meter.View!=Surface.Settings)return;
+                    prefs.ShowClaude=meter.ShowClaude=!meter.ShowClaude;displayGeneration++;
+                    SetLogin(new ClaudeLogin("正在检查"));
+                    pageScope=null;cliOnly=false;page=Snapshot.Info("正在读取","Claude 桌面端");
+                    sync.Bind(false,null);meter.PageRefreshFailed=false;
+                    nextDesktop=0;Save();PresentTeam();
+                    Hint(meter.ShowClaude?"已恢复 Claude":"已隐藏并暂停读取");
+                    if(started&&meter.ShowClaude){RefreshDesktop();RefreshLogin();}
+                    return;
                 case "teamSync":
                     if(meter.View!=Surface.Settings)return;
+                    if(!meter.ShowClaude){Hint("请先开启「显示 Claude」");return;}
                     prefs.TeamSync=meter.TeamSync=!meter.TeamSync;
-                    sync.Bind(meter.TeamSync,pageScope);
+                    BindSource();
                     PresentTeam();
-                    Hint(meter.TeamSync?"已开启 · 每 5 分钟查询":"已关闭 · 仅使用桌面端");
+                    Hint(meter.TeamSync?"已开启 · 每 5 分钟查询":"已关闭后台查询");
                     Save();
                     if(started&&meter.TeamSync)RefreshTeam(false);
                     return;
                 case "auto":
+                    if(!meter.ShowClaude){Hint("请先开启「显示 Claude」");return;}
                     prefs.AutoPage=meter.AutoPage=!meter.AutoPage;
                     meter.PageRefreshFailed=false;Save();meter.InvalidateVisual();
                     if(started&&meter.AutoPage)RefreshDesktop();
@@ -233,12 +249,12 @@ namespace AgentQuota
                 case "refresh":
                     if(!started)return;
                     RefreshDesktop();
-                    if(meter.TeamSync)
+                    if(meter.TeamSync&&meter.ShowClaude)
                     {
                         RefreshTeam(true);
-                        if(sync.Busy)Hint("正在查询 Team 额度");
-                        else if(String.IsNullOrEmpty(sync.Scope))Hint("请确认桌面工作区");
-                        else Hint("Team 查询间隔至少 1 分钟");
+                        if(sync.Busy)Hint("正在查询订阅额度");
+                        else if(String.IsNullOrEmpty(sync.Scope))Hint("请核对订阅登录");
+                        else Hint("查询间隔至少 1 分钟");
                     }
                     if(meter.Busy){if(!meter.TeamSync)Hint("正在读取");return;}
                     if(Data.Now()-lastAttempt<30){if(!meter.TeamSync)Hint("已重读桌面，Codex 稍后更新");return;}
@@ -252,14 +268,17 @@ namespace AgentQuota
             if(notice!=null&&now>=hideAt)DismissNews();
             if(raise!=null && raise.WaitOne(0)&&!meter.Moving)SetView(Surface.Panel);
             if(now>=hintUntil && meter.Notice!=""){meter.Notice="";meter.InvalidateVisual();}
-            if(!pagePending&&(now>=nextDesktop||nextDesktop>now+65))RefreshDesktop();
-            if(meter.TeamSync && !pagePending && !sync.Busy && (now>=sync.Next||now<sync.Attempt-60))
+            if(meter.ShowClaude&&!pagePending&&(now>=nextDesktop||nextDesktop>now+65))RefreshDesktop();
+            if(meter.ShowClaude && meter.TeamSync && !pagePending && !sync.Busy && (now>=sync.Next||now<sync.Attempt-60))
                 RefreshTeam(false);
-            if(cliMode=="subscription"&&link!=null)
+            if(meter.ShowClaude&&link!=null)
             {
-                int n=meter.Claude.Items.Count;
-                meter.Claude=Readers.ShowClaude(cliMode,link);
-                if(n!=meter.Claude.Items.Count)UpdateCard();
+                var sample=Readers.ShowClaude(cli.Mode,link);
+                long stamp=sample.Items.Count>0?sample.Seen:0;
+                if(stamp!=lastLine || (lastLine>0&&now-lastLine>=600 && prior-lastLine<600))
+                {
+                    lastLine=stamp;meter.Claude=sample;PresentTeam();
+                }
             }
             if(!meter.Busy && RefreshPolicy.Due(now,lastAttempt,next,Interlocked.Read(ref changed),failures))Refresh();
             // The compact dial shows minute granularity. An expired reset still clears on time.
@@ -272,10 +291,50 @@ namespace AgentQuota
                 meter.Code.Items.Concat(meter.Desktop.Items).Any(l=>l.Reset.HasValue&&l.Reset.Value>prior&&l.Reset.Value<=now))
                 meter.InvalidateVisual();
         }
+        void SetLogin(ClaudeLogin nextLogin)
+        {
+            cli=nextLogin;
+            string desired=meter.ShowClaude&&ClaudePlan.Personal(cli.Plan)?cli.Scope:null;
+            if(lineScope!=desired || (link!=null && meter.Claude.Plan!="" && meter.Claude.Plan!=cli.Plan))
+            {
+                if(link!=null){link.Dispose();link=null;}
+                lastLine=0;lineScope=desired;
+            }
+            if(desired!=null && link==null)
+                try{link=new Exchange(true,Exchange.ChannelFor(desired));}catch(Exception){}
+            meter.Claude=Readers.ShowClaude(cli.Mode,link);
+            lastLine=meter.Claude.Items.Count>0?meter.Claude.Seen:0;
+        }
+        void BindSource()
+        {
+            var target=cli.Target(pageScope,cliOnly);
+            bool active=page.Plan!="" && !page.Source.Contains("上次读数");
+            string expected=active?page.Plan:cli.SameAs(target)?cli.Plan:"";
+            sync.Bind(meter.ShowClaude&&meter.TeamSync && page.Plan!="Free",target,expected);
+        }
+        async void RefreshLogin()
+        {
+            if(!started||closed||!meter.ShowClaude||cliPending)return;
+            int version=displayGeneration;
+            cliPending=true;
+            try
+            {
+                var account=await Task.Run(()=>reads.ReadClaudeLogin());
+                if(closed||version!=displayGeneration||!meter.ShowClaude)return;
+                SetLogin(account);BindSource();PresentTeam();RefreshTeam(false);
+            }
+            finally
+            {
+                cliPending=false;
+                if(!closed && version!=displayGeneration && meter.ShowClaude)RefreshLogin();
+            }
+        }
         void PresentTeam()
         {
             meter.Clock=Data.Now();
-            meter.Desktop=sync.Choose(page,meter.Clock);
+            var preferred=sync.Choose(page,meter.Clock);
+            meter.Desktop=meter.ShowClaude?cli.Choose(preferred,meter.Claude,pageScope,cliOnly,meter.Clock):Snapshot.Info("已隐藏","");
+            if(meter.Desktop.Plan=="Free" && meter.Desktop.Items.Count==0)sync.Bind(false,null);
             meter.SyncBusy=sync.Busy;
             meter.SyncError=sync.Error??"";
             meter.NextTeam=sync.Next;
@@ -283,7 +342,7 @@ namespace AgentQuota
         }
         async void RefreshTeam(bool manual)
         {
-            if(!started||closed||!meter.TeamSync)return;
+            if(!started||closed||!meter.TeamSync||!meter.ShowClaude)return;
             var token=sync.Begin(Data.Now(),manual);
             if(token==null)return;
             string scope=sync.Scope;
@@ -296,15 +355,32 @@ namespace AgentQuota
         }
         async void RefreshDesktop()
         {
-            if(!started||pagePending||closed)return;
+            if(!started||pagePending||closed||!meter.ShowClaude)return;
             pagePending=true;
             try
             {
                 bool allow=meter.AutoPage;
-                var snapshot=await Task.Run(()=>team.Read(allow));
-                if(closed)return;
+                int version=displayGeneration;
+                var previous=cli;
+                bool changedLogin=false;
+                var snapshot=await Task.Run(()=>{
+                    var value=team.Read(allow);
+                    if(previous.Scope!=null)
+                    {
+                        var current=CliIdentity.Current();
+                        changedLogin=current==null||current.Scope!=previous.Scope;
+                    }
+                    return value;
+                });
+                if(closed||version!=displayGeneration||!meter.ShowClaude)return;
+                if(changedLogin&&cli==previous)
+                {
+                    SetLogin(new ClaudeLogin("账号待核对"));
+                    RefreshLogin();
+                }
+                cliOnly=team.NoDesktop;
                 meter.Clock=Data.Now();page=snapshot;pageScope=team.VerifiedScope;Polls++;
-                sync.Bind(meter.TeamSync,pageScope);
+                BindSource();
                 nextDesktop=meter.Clock+(team.RefreshRequested?3:12);
                 if(team.RefreshUnavailable)meter.PageRefreshFailed=true;
                 if(!meter.AutoPage || (!snapshot.Stale(meter.Clock)&&meter.Clock-snapshot.Seen<300) || Meter.Kind(snapshot)!="用量页")
@@ -320,15 +396,17 @@ namespace AgentQuota
             Interlocked.Exchange(ref changed,0);
             meter.Busy=true;meter.Clock=lastAttempt=Data.Now();meter.InvalidateVisual();
             var c=Task.Run(()=>reads.ReadCodex());
-            var a=Task.Run(()=>reads.ReadClaudeMode());
+            var auth=displayGeneration;
+            bool include=meter.ShowClaude&&!cliPending;
+            var a=include?Task.Run(()=>reads.ReadClaudeLogin()):Task.FromResult<ClaudeLogin>(null);
             await Task.WhenAll(c,a);
             if(closed)return;
             meter.Busy=false;meter.Clock=Data.Now();
             meter.Code=Snapshot.KeepOnFailure(meter.Code,c.Result);
-            cliMode=a.Result;
-            if(cliMode=="subscription"&&link==null)try{link=new Exchange(true);}catch(Exception){}
-            if(cliMode!="subscription"&&link!=null){link.Dispose();link=null;}
-            meter.Claude=Readers.ShowClaude(cliMode,link);
+            if(include && meter.ShowClaude && auth==displayGeneration)
+            {
+                SetLogin(a.Result);BindSource();PresentTeam();RefreshTeam(false);
+            }
             failures=c.Result.Failed?Math.Min(failures+1,3):0;
             next=meter.Clock+(atLogin&&failures==1?30:RefreshPolicy.Delay(failures));
             foreach(var w in meter.Code.Items)

@@ -5,6 +5,14 @@ using System.Linq;
 using System.Web.Script.Serialization;
 using Obj = System.Collections.Generic.Dictionary<string, object>;
 
+[assembly: System.Reflection.AssemblyVersion("7.1.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("7.1.0.0")]
+#if QUOTALINE
+[assembly: System.Reflection.AssemblyTitle("Agent Quota Status Line")]
+[assembly: System.Reflection.AssemblyProduct("Agent Quota Status Line")]
+[assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
+#endif
+
 // Only quota metadata reaches the view. Account identity and raw responses stay out.
 namespace AgentQuota
 {
@@ -45,7 +53,7 @@ namespace AgentQuota
             if (Expired(now)) return "到点待确认";
             if (!Reset.HasValue) return "未返回重置时间";
             var time=DateTimeOffset.FromUnixTimeSeconds(Reset.Value).ToLocalTime();
-            if(Group=="桌面 Team"||Group=="桌面历史")return (Approximate?"约 ":"")+time.ToString("MM/dd ddd HH:mm",CultureInfo.GetCultureInfo("zh-CN"));
+            if(Group=="Claude 订阅"||Group=="桌面历史")return (Approximate?"约 ":"")+time.ToString("MM/dd ddd HH:mm",CultureInfo.GetCultureInfo("zh-CN"));
             return time.ToString("MM/dd HH:mm:ss");
         }
     }
@@ -53,7 +61,7 @@ namespace AgentQuota
     internal sealed class Snapshot
     {
         public long Seen;
-        public string Message = "", Source = "";
+        public string Message = "", Source = "", Plan = "";
         public bool Failed;
         public List<Limit> Items = new List<Limit>();
         public bool Stale(long now)
@@ -68,8 +76,39 @@ namespace AgentQuota
         {
             if (next.Failed && old != null && old.Items.Count>0)
                 return new Snapshot {Failed=true, Message=next.Message, Source=next.Source,
-                                     Seen=old.Seen,Items=old.Items};
+                                     Plan=old.Plan,Seen=old.Seen,Items=old.Items};
             return next;
+        }
+    }
+
+    // Normalize only known plan labels, never echo arbitrary text from a provider.
+    internal static class ClaudePlan
+    {
+        public static string Name(string raw)
+        {
+            string s=(raw??"").Trim().ToLowerInvariant().Replace('×','x');
+            if(s.StartsWith("claude ",StringComparison.Ordinal))s=s.Substring(7).Trim();
+            if(s.EndsWith(" plan",StringComparison.Ordinal))s=s.Substring(0,s.Length-5).Trim();
+            switch(s)
+            {
+                case "pro":return "Pro";
+                case "max":case "max 5x":case "max 20x":case "max 5 x":case "max 20 x":
+                case "max (5x)":case "max (20x)":return "Max";
+                case "ultra":return "Ultra";
+                case "team":case "团队版":return "Team";
+                case "enterprise":case "企业版":return "Enterprise";
+                case "free":case "免费版":return "Free";
+                default:return "";
+            }
+        }
+        public static bool Personal(string plan){return plan=="Pro"||plan=="Max"||plan=="Ultra";}
+        public static bool Windows(string plan){return Personal(plan)||plan=="Team"||plan=="Enterprise";}
+        public static Snapshot Empty(string plan)
+        {
+            var s=Snapshot.Info(plan=="Free"?"无可核验的订阅额度":plan=="Enterprise"?"未提供固定额度":"等候用量数据",
+                plan=="Free"?"请查看 Claude 的限额提示，可在设置隐藏":
+                plan=="Enterprise"?"按量计费请查看组织用量与支出":"请在 Claude 的 Usage 页面确认",true);
+            s.Plan=plan;return s;
         }
     }
 
@@ -153,9 +192,10 @@ namespace AgentQuota
             if (mode=="console") return "Console";
             if (mode=="claude.ai" && (Get(status,"apiProvider") as string)=="firstParty")
             {
-                string plan=(Get(status,"subscriptionType") as string ?? "").ToLowerInvariant();
-                if (plan=="team") return "Team · 用量待核对";
-                if (plan=="enterprise") return "Enterprise · 用量待核对";
+                string plan=ClaudePlan.Name(Get(status,"subscriptionType") as string);
+                if (ClaudePlan.Personal(plan)||plan=="Free") return plan;
+                if (plan=="Team") return "Team · 用量待核对";
+                if (plan=="Enterprise") return "Enterprise · 用量待核对";
                 return "subscription";
             }
             return "登录方式待确认";
